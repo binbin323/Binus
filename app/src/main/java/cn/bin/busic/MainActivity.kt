@@ -22,4 +22,9 @@ class MainActivity : ComponentActivity() {
             BusicAppRoot(viewModel = viewModel)
         }
     }
+
+    override fun onStop() {
+        super.onStop()
+        viewModel.flushPlaybackPersistence()
+    }
 }

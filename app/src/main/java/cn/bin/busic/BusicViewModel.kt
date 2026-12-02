@@ -1,6 +1,7 @@
 package cn.bin.busic
 
 import android.app.Application
+import android.net.Uri
 import android.os.Environment
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
@@ -9,6 +10,7 @@ import cn.bin.busic.data.BusicPersistence
 import cn.bin.busic.data.LocalAudioScanner
 import cn.bin.busic.data.OnlineSourceFetcher
 import cn.bin.busic.data.PersistedBusicData
+import cn.bin.busic.data.PersistedPlaybackState
 import cn.bin.busic.data.lyrics.LyricsRepository
 import cn.bin.busic.data.netease.NeteaseClient
 import cn.bin.busic.model.AlbumGroup
@@ -43,6 +45,7 @@ import cn.bin.busic.playback.PlaybackSnapshot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -52,6 +55,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.UUID
 
 /**
@@ -174,7 +179,8 @@ data class BusicUiState(
     }
 
     val trackById: Map<String, AudioTrack> by lazy(LazyThreadSafetyMode.NONE) {
-        buildMap(allTracks.size + neteaseTrackCache.size + neteaseDailySongs.size + neteaseSearchResults.size) {
+        buildMap(allTracks.size + playback.queue.size + neteaseTrackCache.size + neteaseDailySongs.size + neteaseSearchResults.size) {
+            playback.queue.forEach { put(it.id, it) }
             putAll(neteaseTrackCache)
             neteaseAlbumTracks.values.forEach { list -> list.forEach { put(it.id, it) } }
             neteasePlaylistTracks.values.forEach { list -> list.forEach { put(it.id, it) } }
@@ -289,7 +295,10 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
     private var lyricsLoadJob: Job? = null
     private var lyricSearchJob: Job? = null
     private var persistJob: Job? = null
+    private var playbackPersistJob: Job? = null
+    private var playbackCheckpointJob: Job? = null
     private var initializedPersistence = false
+    private var hasHydratedPlayback = false
     private var lastLoadedLyricsKey: String? = null
 
     @Volatile
@@ -298,15 +307,23 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
     private val playerEngine = BusicPlayerEngine(
         context = application,
         onTrackStarted = { track -> recordTrackPlayed(track) },
-        onTrackAutoTransition = { consumeStopAfterCurrentTrack() }
+        onTrackAutoTransition = { consumeStopAfterCurrentTrack() },
+        onPlaybackPaused = { persistPlaybackState(immediate = true) }
     )
     val playbackProgress: StateFlow<PlaybackProgress> = playerEngine.progress
 
     init {
         viewModelScope.launch {
             playerEngine.snapshot.collect { snap ->
-                val prevTrackId = _uiState.value.playback.currentTrack?.id
+                val prevPlayback = _uiState.value.playback
+                val prevTrackId = prevPlayback.currentTrack?.id
+                val wasPlaying = prevPlayback.isPlaying
                 _uiState.update { it.copy(playback = snap) }
+                if (snap.isPlaying && !wasPlaying) {
+                    startPlaybackCheckpointLoop()
+                } else if (!snap.isPlaying && wasPlaying) {
+                    stopPlaybackCheckpointLoop()
+                }
                 val newTrack = snap.currentTrack
                 if (newTrack != null && newTrack.id != prevTrackId) {
                     if (_uiState.value.isNowPlayingOpen) {
@@ -328,8 +345,12 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch {
-            // 1. Hydrate last cached Home/Mine/NetEase results immediately (offline-first fallback)
-            val saved = persistence.load()
+            // 1. Hydrate cached Home/Mine/NetEase data and last playback snapshot in parallel
+            val (saved, savedPlayback) = coroutineScope {
+                val stateDef = async { persistence.load() }
+                val playbackDef = async { persistence.loadLastPlayback() }
+                stateDef.await() to playbackDef.await()
+            }
             NeteaseClient.restoreCookies(saved.neteaseCookies)
             NeteaseClient.updatePreferredQuality(saved.settings.neteaseQuality)
             _uiState.update {
@@ -358,8 +379,17 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
             NeteaseClient.setCookieChangeListener {
                 if (initializedPersistence) persistNow()
             }
-            playerEngine.setPlayMode(saved.playMode)
+            val effectivePlayMode = savedPlayback?.playMode ?: saved.playMode
+            playerEngine.setPlayMode(effectivePlayMode)
             LivePlaybackConfig.update(saved.settings)
+
+            // Restore last played song, queue, and exact progress immediately (zero wait for disk scan or network)
+            restorePersistedPlayback(
+                savedPlayback = savedPlayback,
+                legacyLastTrackId = saved.lastTrackId,
+                playMode = effectivePlayMode
+            )
+            hasHydratedPlayback = true
 
             // 2. Kick off NetEase Home pre-fetch IMMEDIATELY in parallel during launch animation!
             if (NeteaseClient.hasUserSession()) {
@@ -376,15 +406,74 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
             // 3. Scan local audio concurrently (never blocks NetEase startup pre-fetch)
             viewModelScope.launch {
                 if (checkAudioPermission()) {
-                    scanLocalLibraryInternal(saved.lastTrackId, saved.playMode)
-                } else {
+                    scanLocalLibraryInternal(saved.lastTrackId, effectivePlayMode)
+                } else if (playerEngine.snapshot.value.queue.isEmpty()) {
                     val initialPool = _uiState.value.allTracks
                     if (initialPool.isNotEmpty()) {
-                        restoreLastQueue(initialPool, saved.lastTrackId, saved.playMode)
+                        restoreLastQueue(initialPool, saved.lastTrackId, effectivePlayMode)
                     }
                 }
             }
         }
+    }
+
+    private suspend fun restorePersistedPlayback(
+        savedPlayback: PersistedPlaybackState?,
+        legacyLastTrackId: String?,
+        playMode: PlayMode
+    ): Boolean {
+        if (savedPlayback != null && savedPlayback.queue.isNotEmpty()) {
+            val hasStorageAccess = checkAudioPermission()
+            val validQueue = withContext(Dispatchers.IO) {
+                savedPlayback.queue.filter { track ->
+                    if (!hasStorageAccess || track.source != TrackSource.LOCAL || !track.uri.startsWith("file://")) {
+                        true
+                    } else {
+                        val path = Uri.parse(track.uri).path
+                        !path.isNullOrBlank() && File(path).exists()
+                    }
+                }
+            }
+            if (validQueue.isNotEmpty()) {
+                val targetId = savedPlayback.currentTrackId ?: savedPlayback.currentTrack?.id
+                val exactIdx = targetId?.let { id -> validQueue.indexOfFirst { it.id == id } }
+                    ?.takeIf { it >= 0 }
+                val targetIdx = exactIdx ?: savedPlayback.currentIndex.coerceIn(0, validQueue.lastIndex)
+                val targetPos = if (exactIdx != null) savedPlayback.positionMs else 0L
+                playerEngine.restoreQueueWithoutPlaying(
+                    queue = validQueue,
+                    startIndex = targetIdx,
+                    startPositionMs = targetPos,
+                    mode = playMode
+                )
+                return true
+            }
+        }
+
+        // Legacy fallback when upgrading from older state that only stored lastTrackId
+        if (!legacyLastTrackId.isNullOrBlank()) {
+            val state = _uiState.value
+            val found = state.trackById[legacyLastTrackId]
+            if (found != null) {
+                val pool = when {
+                    state.allTracks.any { it.id == found.id } -> state.allTracks
+                    state.neteaseDailySongs.any { it.id == found.id } -> state.neteaseDailySongs
+                    state.neteasePublicPicks.any { it.id == found.id } -> state.neteasePublicPicks
+                    else -> state.neteasePlaylistTracks.values.firstOrNull { list ->
+                        list.any { it.id == found.id }
+                    } ?: listOf(found)
+                }
+                val idx = pool.indexOfFirst { it.id == found.id }.coerceAtLeast(0)
+                playerEngine.restoreQueueWithoutPlaying(
+                    queue = pool,
+                    startIndex = idx,
+                    startPositionMs = 0L,
+                    mode = playMode
+                )
+                return true
+            }
+        }
+        return false
     }
 
     private fun checkAudioPermission(): Boolean {
@@ -407,8 +496,8 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             scanLocalLibraryInternal(
-                lastTrackId = _uiState.value.playback.currentTrack?.id,
-                playMode = _uiState.value.playback.playMode
+                lastTrackId = playerEngine.snapshot.value.currentTrack?.id,
+                playMode = playerEngine.snapshot.value.playMode
             )
         }
     }
@@ -417,8 +506,11 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(hasAudioPermission = true, isScanningLocal = true) }
         val local = scanner.scanAll()
         _uiState.update { it.copy(localTracks = local, isScanningLocal = false) }
+        if (local.isNotEmpty()) {
+            playerEngine.refreshQueueTrackMetadata(local.associateBy { it.id })
+        }
         val combined = _uiState.value.allTracks
-        if (_uiState.value.playback.queue.isEmpty() && combined.isNotEmpty()) {
+        if (playerEngine.snapshot.value.queue.isEmpty() && combined.isNotEmpty()) {
             restoreLastQueue(combined, lastTrackId, playMode)
         }
     }
@@ -426,7 +518,12 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
     private fun restoreLastQueue(tracks: List<AudioTrack>, lastTrackId: String?, mode: PlayMode) {
         val idx = lastTrackId?.let { id -> tracks.indexOfFirst { it.id == id } }
             ?.takeIf { it >= 0 } ?: 0
-        playerEngine.restoreQueueWithoutPlaying(tracks, idx, mode)
+        playerEngine.restoreQueueWithoutPlaying(
+            queue = tracks,
+            startIndex = idx,
+            startPositionMs = 0L,
+            mode = mode
+        )
     }
 
     // ===== Navigation & UI Panels =====
@@ -791,12 +888,14 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
         playerEngine.setPlayMode(mode)
         val first = if (shuffle) tracks.random() else tracks.first()
         playerEngine.playTrack(first, tracks)
+        persistPlaybackState(immediate = true)
         persistNow()
     }
 
     fun playNextInQueue(track: AudioTrack) {
         playerEngine.playNextInQueue(track)
         _uiState.update { it.copy(actionSheetTrack = null) }
+        persistPlaybackState(immediate = true)
     }
 
     fun togglePlayPause() = playerEngine.togglePlayPause()
@@ -804,17 +903,23 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
     fun skipPrevious() = playerEngine.skipPrevious()
     fun seekTo(positionMs: Long) {
         playerEngine.seekTo(positionMs)
+        persistPlaybackState(immediate = false)
     }
     fun jumpToQueueIndex(index: Int) = playerEngine.jumpToQueueIndex(index)
-    fun removeFromQueue(index: Int) = playerEngine.removeFromQueue(index)
+    fun removeFromQueue(index: Int) {
+        playerEngine.removeFromQueue(index)
+        persistPlaybackState(immediate = true)
+    }
 
     fun cyclePlayMode() {
         playerEngine.cyclePlayMode()
+        persistPlaybackState(immediate = true)
         persistNow()
     }
 
     fun setPlayMode(mode: PlayMode) {
         playerEngine.setPlayMode(mode)
+        persistPlaybackState(immediate = true)
         persistNow()
     }
 
@@ -867,6 +972,7 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
             }
             state.copy(recentTrackIds = updated, neteaseTrackCache = updatedCache)
         }
+        persistPlaybackState(immediate = true)
         persistNow()
     }
 
@@ -1588,6 +1694,60 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
         persistNow()
     }
 
+    private fun startPlaybackCheckpointLoop() {
+        if (playbackCheckpointJob?.isActive == true) return
+        playbackCheckpointJob = viewModelScope.launch {
+            while (isActive) {
+                delay(5_000L)
+                if (playerEngine.snapshot.value.isPlaying) {
+                    persistPlaybackState(immediate = true)
+                }
+            }
+        }
+    }
+
+    private fun stopPlaybackCheckpointLoop() {
+        playbackCheckpointJob?.cancel()
+        playbackCheckpointJob = null
+    }
+
+    private fun buildCurrentPlaybackSnapshot(): PersistedPlaybackState {
+        val snap = playerEngine.snapshot.value
+        val prog = playerEngine.progress.value
+        return PersistedPlaybackState(
+            queue = snap.queue,
+            currentIndex = snap.currentIndex,
+            currentTrackId = snap.currentTrack?.id,
+            positionMs = prog.positionMs.coerceAtLeast(0L),
+            playMode = snap.playMode,
+            updatedAtMs = System.currentTimeMillis()
+        )
+    }
+
+    private fun persistPlaybackState(immediate: Boolean = false) {
+        if (!hasHydratedPlayback) return
+        playbackPersistJob?.cancel()
+        playbackPersistJob = viewModelScope.launch {
+            if (!immediate) {
+                delay(400L)
+            }
+            val snapshot = buildCurrentPlaybackSnapshot()
+            withContext(NonCancellable) {
+                persistence.saveLastPlayback(snapshot)
+            }
+        }
+    }
+
+    fun flushPlaybackPersistence() {
+        if (!hasHydratedPlayback) return
+        val snapshot = buildCurrentPlaybackSnapshot()
+        if (snapshot.queue.isEmpty()) return
+        playbackPersistJob?.cancel()
+        playbackPersistJob = viewModelScope.launch(Dispatchers.IO + NonCancellable) {
+            persistence.saveLastPlaybackBlocking(snapshot)
+        }
+    }
+
     private fun persistNow(immediate: Boolean = false) {
         persistJob?.cancel()
         persistJob = viewModelScope.launch {
@@ -1595,11 +1755,13 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
                 delay(800L)
             }
             val s = _uiState.value
+            val livePlayback = playerEngine.snapshot.value
+            val currentTrackId = livePlayback.currentTrack?.id ?: s.playback.currentTrack?.id
             val referencedIds = HashSet<String>().apply {
                 addAll(s.favoriteTrackIds)
                 addAll(s.recentTrackIds)
                 s.playlists.forEach { addAll(it.trackIds) }
-                s.playback.currentTrack?.id?.let { add(it) }
+                currentTrackId?.let { add(it) }
             }
             val persistedNeteaseTracks = s.neteaseTrackCache.values
                 .filter { it.id in referencedIds }
@@ -1611,9 +1773,9 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
                 playlists = s.playlists,
                 onlineSources = s.onlineSources,
                 onlineTracks = s.onlineTracks,
-                playMode = s.playback.playMode,
+                playMode = livePlayback.playMode,
                 settings = s.settings,
-                lastTrackId = s.playback.currentTrack?.id,
+                lastTrackId = currentTrackId,
                 neteaseCookies = NeteaseClient.exportCookies(),
                 neteaseAccount = s.neteaseAccount,
                 neteasePlaylists = s.neteasePlaylists,
@@ -1628,16 +1790,26 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
                 lyricOffsetsMs = s.lyricOffsetsMs,
                 manualLyricBindings = s.manualLyricBindings
             )
-            persistence.save(snapshot)
+            withContext(NonCancellable) {
+                persistence.save(snapshot)
+            }
         }
     }
 
     override fun onCleared() {
+        if (hasHydratedPlayback) {
+            val snapshot = buildCurrentPlaybackSnapshot()
+            if (snapshot.queue.isNotEmpty()) {
+                persistence.saveLastPlaybackBlocking(snapshot)
+            }
+        }
         sleepTimerJob?.cancel()
         neteaseSearchJob?.cancel()
         lyricsLoadJob?.cancel()
         lyricSearchJob?.cancel()
         persistJob?.cancel()
+        playbackPersistJob?.cancel()
+        playbackCheckpointJob?.cancel()
         playerEngine.release()
         super.onCleared()
     }

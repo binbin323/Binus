@@ -24,6 +24,45 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
+data class PersistedPlaybackState(
+    val queue: List<AudioTrack> = emptyList(),
+    val currentIndex: Int = -1,
+    val currentTrackId: String? = null,
+    val positionMs: Long = 0L,
+    val playMode: PlayMode = PlayMode.ORDER,
+    val updatedAtMs: Long = 0L
+) {
+    val currentTrack: AudioTrack?
+        get() = queue.getOrNull(currentIndex)
+            ?: currentTrackId?.let { id -> queue.firstOrNull { it.id == id } }
+}
+
+internal const val MAX_PERSISTED_QUEUE_SIZE = 200
+
+internal fun sliceQueueAroundCurrent(
+    queue: List<AudioTrack>,
+    currentIndex: Int,
+    maxSize: Int = MAX_PERSISTED_QUEUE_SIZE
+): Pair<List<AudioTrack>, Int> {
+    if (queue.isEmpty()) return emptyList<AudioTrack>() to -1
+    val safeIndex = currentIndex.coerceIn(0, queue.lastIndex)
+    if (queue.size <= maxSize) return queue to safeIndex
+    val half = maxSize / 2
+    val start = (safeIndex - half).coerceIn(0, queue.size - maxSize)
+    val endExclusive = (start + maxSize).coerceAtMost(queue.size)
+    return queue.subList(start, endExclusive).toList() to (safeIndex - start)
+}
+
+internal fun clampRestoredPositionMs(positionMs: Long, durationMs: Long): Long {
+    if (positionMs <= 0L) return 0L
+    if (durationMs > 0L) {
+        val nearEndThreshold = (durationMs - 1500L).coerceAtLeast(0L)
+        if (positionMs >= nearEndThreshold) return 0L
+        return positionMs.coerceIn(0L, durationMs)
+    }
+    return positionMs
+}
+
 data class PersistedBusicData(
     val favoriteTrackIds: Set<String> = emptySet(),
     val recentTrackIds: List<String> = emptyList(),
@@ -48,14 +87,24 @@ data class PersistedBusicData(
     val manualLyricBindings: Map<String, Long> = emptyMap()
 )
 
-class BusicPersistence(context: Context) {
+class BusicPersistence internal constructor(filesDir: File) {
 
-    private val stateFile = File(context.filesDir, "busic_state.json")
+    constructor(context: Context) : this(context.filesDir)
+
+    private val stateFile = File(filesDir, "busic_state.json")
+    private val playbackFile = File(filesDir, "busic_playback.json")
+
+    companion object {
+        private val stateFileLock = Any()
+        private val playbackFileLock = Any()
+    }
 
     suspend fun load(): PersistedBusicData = withContext(Dispatchers.IO) {
-        if (!stateFile.exists()) return@withContext PersistedBusicData()
+        val raw = synchronized(stateFileLock) {
+            if (!stateFile.exists()) null else runCatching { stateFile.readText(Charsets.UTF_8) }.getOrNull()
+        } ?: return@withContext PersistedBusicData()
         runCatching {
-            val root = JSONObject(stateFile.readText(Charsets.UTF_8))
+            val root = JSONObject(raw)
 
             val favorites = buildSet {
                 val arr = root.optJSONArray("favorites") ?: JSONArray()
@@ -462,9 +511,214 @@ class BusicPersistence(context: Context) {
                 )
             }
 
-            val tmpFile = File(stateFile.parentFile, "${stateFile.name}.tmp")
-            tmpFile.writeText(root.toString(), Charsets.UTF_8)
-            tmpFile.renameTo(stateFile)
+            synchronized(stateFileLock) {
+                writeAtomically(stateFile, root.toString())
+            }
+        }
+    }
+
+    suspend fun loadLastPlayback(): PersistedPlaybackState? = withContext(Dispatchers.IO) {
+        loadLastPlaybackBlocking()
+    }
+
+    fun loadLastPlaybackBlocking(): PersistedPlaybackState? = synchronized(playbackFileLock) {
+        if (!playbackFile.exists()) return@synchronized null
+        runCatching {
+            val root = JSONObject(playbackFile.readText(Charsets.UTF_8))
+            val queue = parseAudioTracksArray(root.optJSONArray("queue"))
+            if (queue.isEmpty()) return@runCatching null
+
+            val savedTrackId = root.optString("currentTrackId").ifEmpty { null }
+            val rawIndex = root.optInt("currentIndex", -1)
+            val resolvedIndex = when {
+                rawIndex in queue.indices && (savedTrackId == null || queue[rawIndex].id == savedTrackId) -> rawIndex
+                savedTrackId != null -> queue.indexOfFirst { it.id == savedTrackId }.takeIf { it >= 0 }
+                    ?: rawIndex.coerceIn(0, queue.lastIndex)
+                else -> rawIndex.coerceIn(0, queue.lastIndex)
+            }
+            val playMode = runCatching {
+                PlayMode.valueOf(root.optString("playMode", PlayMode.ORDER.name))
+            }.getOrDefault(PlayMode.ORDER)
+            val positionMs = root.optLong("positionMs", 0L).coerceAtLeast(0L)
+            val updatedAtMs = root.optLong("updatedAtMs", 0L)
+
+            PersistedPlaybackState(
+                queue = queue,
+                currentIndex = resolvedIndex,
+                currentTrackId = queue[resolvedIndex].id,
+                positionMs = positionMs,
+                playMode = playMode,
+                updatedAtMs = updatedAtMs
+            )
+        }.getOrNull()
+    }
+
+    suspend fun saveLastPlayback(state: PersistedPlaybackState) = withContext(Dispatchers.IO) {
+        saveLastPlaybackBlocking(state)
+    }
+
+    fun saveLastPlaybackBlocking(state: PersistedPlaybackState) = synchronized(playbackFileLock) {
+        runCatching {
+            if (state.queue.isEmpty()) {
+                if (playbackFile.exists()) playbackFile.delete()
+                return@runCatching
+            }
+            val rawIndex = when {
+                state.currentIndex in state.queue.indices -> state.currentIndex
+                state.currentTrackId != null -> state.queue.indexOfFirst { it.id == state.currentTrackId }
+                    .takeIf { it >= 0 } ?: 0
+                else -> 0
+            }
+            val (slicedQueue, slicedIndex) = sliceQueueAroundCurrent(state.queue, rawIndex)
+            if (slicedQueue.isEmpty() || slicedIndex !in slicedQueue.indices) {
+                if (playbackFile.exists()) playbackFile.delete()
+                return@runCatching
+            }
+            val currentTrack = slicedQueue[slicedIndex]
+            val root = JSONObject().apply {
+                put("version", 1)
+                put("currentIndex", slicedIndex)
+                put("currentTrackId", currentTrack.id)
+                put("positionMs", state.positionMs.coerceAtLeast(0L))
+                put("playMode", state.playMode.name)
+                put("updatedAtMs", state.updatedAtMs.takeIf { it > 0L } ?: System.currentTimeMillis())
+                put("queue", serializeAudioTracksArray(slicedQueue))
+            }
+            writeAtomically(playbackFile, root.toString())
+        }
+    }
+
+    fun updateLastPlaybackPositionBlocking(
+        trackId: String?,
+        positionMs: Long,
+        playMode: PlayMode? = null,
+        fallbackTrack: AudioTrack? = null
+    ) = synchronized(playbackFileLock) {
+        val cleanPos = positionMs.coerceAtLeast(0L)
+        val existing = loadLastPlaybackBlocking()
+        val effectiveId = trackId?.takeIf { it.isNotBlank() } ?: fallbackTrack?.id
+        if (existing != null) {
+            val matchedIndex = effectiveId?.let { id -> existing.queue.indexOfFirst { it.id == id } }
+                ?.takeIf { it >= 0 }
+            val nextState = when {
+                matchedIndex != null -> existing.copy(
+                    currentIndex = matchedIndex,
+                    currentTrackId = existing.queue[matchedIndex].id,
+                    positionMs = cleanPos,
+                    playMode = playMode ?: existing.playMode,
+                    updatedAtMs = System.currentTimeMillis()
+                )
+                fallbackTrack != null -> {
+                    val updatedQueue = listOf(fallbackTrack) + existing.queue.filterNot { it.id == fallbackTrack.id }
+                    existing.copy(
+                        queue = updatedQueue,
+                        currentIndex = 0,
+                        currentTrackId = fallbackTrack.id,
+                        positionMs = cleanPos,
+                        playMode = playMode ?: existing.playMode,
+                        updatedAtMs = System.currentTimeMillis()
+                    )
+                }
+                else -> existing.copy(
+                    positionMs = cleanPos,
+                    playMode = playMode ?: existing.playMode,
+                    updatedAtMs = System.currentTimeMillis()
+                )
+            }
+            saveLastPlaybackBlocking(nextState)
+        } else if (fallbackTrack != null) {
+            saveLastPlaybackBlocking(
+                PersistedPlaybackState(
+                    queue = listOf(fallbackTrack),
+                    currentIndex = 0,
+                    currentTrackId = fallbackTrack.id,
+                    positionMs = cleanPos,
+                    playMode = playMode ?: PlayMode.ORDER,
+                    updatedAtMs = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    private fun writeAtomically(destFile: File, content: String) {
+        destFile.parentFile?.let { parent ->
+            if (!parent.exists()) parent.mkdirs()
+        }
+        val tmpFile = File(destFile.parentFile, "${destFile.name}.tmp")
+        tmpFile.writeText(content, Charsets.UTF_8)
+        if (!tmpFile.renameTo(destFile)) {
+            if (destFile.exists()) {
+                destFile.delete()
+            }
+            if (!tmpFile.renameTo(destFile)) {
+                tmpFile.copyTo(destFile, overwrite = true)
+                tmpFile.delete()
+            }
+        }
+    }
+
+    private fun parseAudioTracksArray(arr: JSONArray?): List<AudioTrack> {
+        if (arr == null || arr.length() == 0) return emptyList()
+        return buildList(arr.length()) {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                parseAudioTrack(o)?.let(::add)
+            }
+        }
+    }
+
+    private fun parseAudioTrack(o: JSONObject): AudioTrack? {
+        val id = o.optString("id").trim()
+        val uri = o.optString("uri").trim()
+        if (id.isEmpty() || uri.isEmpty()) return null
+        val source = runCatching {
+            TrackSource.valueOf(o.optString("source", TrackSource.LOCAL.name))
+        }.getOrDefault(TrackSource.LOCAL)
+        val neteaseSongId = o.optLong("neteaseSongId", 0L).takeIf { it > 0L }
+        return AudioTrack(
+            id = id,
+            title = o.optString("title"),
+            artist = o.optString("artist"),
+            album = o.optString("album"),
+            uri = uri,
+            albumArtUri = o.optString("albumArtUri").ifEmpty { null },
+            durationMs = o.optLong("durationMs", 0L),
+            folderName = o.optString("folderName"),
+            folderPath = o.optString("folderPath"),
+            formatBadge = o.optString("formatBadge", "音频"),
+            isLossless = o.optBoolean("isLossless", false),
+            isHiRes = o.optBoolean("isHiRes", false),
+            source = source,
+            sourceId = o.optString("sourceId").ifEmpty { null },
+            neteaseSongId = neteaseSongId,
+            dateAddedSec = o.optLong("dateAddedSec", 0L)
+        )
+    }
+
+    private fun serializeAudioTracksArray(tracks: List<AudioTrack>): JSONArray = JSONArray().apply {
+        tracks.forEach { t ->
+            put(
+                JSONObject().apply {
+                    put("id", t.id)
+                    put("title", t.title)
+                    put("artist", t.artist)
+                    put("album", t.album)
+                    put("uri", t.uri)
+                    put("albumArtUri", t.albumArtUri.orEmpty())
+                    put("durationMs", t.durationMs)
+                    put("folderName", t.folderName)
+                    put("folderPath", t.folderPath)
+                    put("formatBadge", t.formatBadge)
+                    put("isLossless", t.isLossless)
+                    put("isHiRes", t.isHiRes)
+                    put("source", t.source.name)
+                    put("sourceId", t.sourceId.orEmpty())
+                    if (t.neteaseSongId != null && t.neteaseSongId > 0L) {
+                        put("neteaseSongId", t.neteaseSongId)
+                    }
+                    put("dateAddedSec", t.dateAddedSec)
+                }
+            )
         }
     }
 
