@@ -53,6 +53,7 @@ import kotlin.math.pow
 @Composable
 fun BusicSplashOverlay(
     onFinished: () -> Unit,
+    pureMonochromeBg: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val isDark = isSystemInDarkTheme()
@@ -95,8 +96,18 @@ fun BusicSplashOverlay(
         onFinished()
     }
 
-    val punchColor = if (isDark) Color(0xFF0D1017) else Color.White
-    val wordColor = if (isDark) Color(0xFFF1F5F9) else Color(0xFF141A29)
+    val punchColor = when {
+        pureMonochromeBg && isDark -> Color.Black
+        pureMonochromeBg -> Color.White
+        isDark -> Color(0xFF0D1017)
+        else -> Color.White
+    }
+    val wordColor = when {
+        pureMonochromeBg && isDark -> Color.White
+        pureMonochromeBg -> Color.Black
+        isDark -> Color(0xFFF1F5F9)
+        else -> Color(0xFF141A29)
+    }
 
     val lightBgColors = remember { listOf(Color(0xFFFFFFFF), Color(0xFFF2F6FC)) }
     val darkBgColors = remember { listOf(Color(0xFF161E31), Color(0xFF0D1017)) }
@@ -115,7 +126,9 @@ fun BusicSplashOverlay(
                 scaleY = s
             }
             .drawBehind {
-                if (isDark) {
+                if (pureMonochromeBg) {
+                    drawRect(color = if (isDark) Color.Black else Color.White)
+                } else if (isDark) {
                     drawRect(
                         brush = Brush.radialGradient(
                             colors = darkBgColors,
@@ -324,6 +337,57 @@ private class SplashRibbonGeometryCache {
             start = Offset(24f * u, 34f * u),
             end = Offset(84f * u, 74f * u)
         )
+    }
+}
+
+@Composable
+fun BusicRibbonLogo(
+    punchColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val geomCache = remember { SplashRibbonGeometryCache() }
+    Canvas(modifier = modifier) {
+        val u = size.width / 108f
+        geomCache.ensureSize(size.width, u)
+
+        drawPath(
+            path = geomCache.backFullPath,
+            brush = geomCache.coralBrush,
+            alpha = 0.66f,
+            style = Stroke(width = 16.5f * u, cap = StrokeCap.Round)
+        )
+        drawPath(
+            path = geomCache.frontFullPath,
+            brush = geomCache.blueBrush,
+            style = Stroke(width = 20.5f * u, cap = StrokeCap.Round)
+        )
+
+        drawCircle(
+            color = punchColor,
+            radius = 3.4f * u,
+            center = Offset(35.2f * u, 69.5f * u)
+        )
+        rotate(degrees = -45f, pivot = Offset(48.4f * u, 58.4f * u)) {
+            drawRoundRect(
+                color = punchColor,
+                topLeft = Offset(42.8f * u, 55.6f * u),
+                size = Size(11.2f * u, 5.6f * u),
+                cornerRadius = CornerRadius(2.8f * u, 2.8f * u)
+            )
+        }
+        drawCircle(
+            color = punchColor,
+            radius = 3.4f * u,
+            center = Offset(61.2f * u, 45.4f * u)
+        )
+        rotate(degrees = -10f, pivot = Offset(73.6f * u, 39.0f * u)) {
+            drawRoundRect(
+                color = punchColor,
+                topLeft = Offset(68.5f * u, 36.2f * u),
+                size = Size(10.2f * u, 5.6f * u),
+                cornerRadius = CornerRadius(2.8f * u, 2.8f * u)
+            )
+        }
     }
 }
 

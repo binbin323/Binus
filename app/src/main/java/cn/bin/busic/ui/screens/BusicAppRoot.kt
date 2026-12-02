@@ -1,9 +1,13 @@
 package cn.bin.busic.ui.screens
 
+import android.Manifest
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -402,7 +406,8 @@ fun BusicAppRoot(viewModel: BusicViewModel) {
                                                 onClearRecent = viewModel::clearRecentHistory,
                                                 onOpenLocalFolders = { viewModel.openDetail(DetailPage.LocalFolders) },
                                                 onOpenNetease = { viewModel.openDetail(DetailPage.Netease) },
-                                                onOpenOnlineSources = { viewModel.openDetail(DetailPage.OnlineSources) }
+                                                onOpenOnlineSources = { viewModel.openDetail(DetailPage.OnlineSources) },
+                                                onOpenOnboarding = viewModel::reopenOnboarding
                                             )
                                         }
 
@@ -583,6 +588,12 @@ fun BusicAppRoot(viewModel: BusicViewModel) {
                         }
                     }
                 }
+
+                OnboardingOverlayHost(
+                    state = state,
+                    viewModel = viewModel,
+                    onRequestStoragePermission = requestAudioPermission
+                )
             }
 
             // Deferred Glass Modals & Bottom Sheets hoisted at Root Scaffold level
@@ -601,10 +612,81 @@ fun BusicAppRoot(viewModel: BusicViewModel) {
                     }
                 }
                 BusicSplashOverlay(
-                    onFinished = onSplashFinished
+                    onFinished = onSplashFinished,
+                    pureMonochromeBg = state.isOnboardingVisible
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun OnboardingOverlayHost(
+    state: BusicUiState,
+    viewModel: BusicViewModel,
+    onRequestStoragePermission: () -> Unit
+) {
+    val context = LocalContext.current
+    var triedMediaAudio by remember { mutableStateOf(false) }
+    var triedNearbyDevices by remember { mutableStateOf(false) }
+
+    val openAppPermissionSettings: () -> Unit = remember(context) {
+        {
+            val intent = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:${context.packageName}")
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { context.startActivity(intent) }
+        }
+    }
+
+    val mediaAudioLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        triedMediaAudio = true
+        viewModel.updateMediaAudioPermission(granted)
+    }
+
+    val nearbyDevicesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        triedNearbyDevices = true
+        viewModel.updateNearbyDevicesPermission(granted)
+    }
+
+    AnimatedVisibility(
+        visible = state.isOnboardingVisible,
+        enter = fadeIn(tween(220)),
+        exit = fadeOut(tween(260)),
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(20f)
+    ) {
+        OnboardingScreen(
+            state = state,
+            onRequestStoragePermission = onRequestStoragePermission,
+            onRescanLocal = viewModel::scanLocalLibrary,
+            onRequestMediaAudioPermission = {
+                if (state.hasMediaAudioPermission) {
+                    viewModel.scanLocalLibrary()
+                } else if (triedMediaAudio) {
+                    openAppPermissionSettings()
+                } else {
+                    mediaAudioLauncher.launch(Manifest.permission.READ_MEDIA_AUDIO)
+                }
+            },
+            onRequestNearbyDevicesPermission = {
+                if (state.hasNearbyDevicesPermission) {
+                    // Already granted
+                } else if (triedNearbyDevices) {
+                    openAppPermissionSettings()
+                } else {
+                    nearbyDevicesLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                }
+            },
+            onUpdateLyricsSettings = viewModel::updateLyricsSettings,
+            onComplete = viewModel::completeOnboarding
+        )
     }
 }
 

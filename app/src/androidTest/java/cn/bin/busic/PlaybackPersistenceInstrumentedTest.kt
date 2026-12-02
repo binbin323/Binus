@@ -3,15 +3,19 @@ package cn.bin.busic
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import cn.bin.busic.data.BusicPersistence
+import cn.bin.busic.data.PersistedBusicData
 import cn.bin.busic.data.PersistedPlaybackState
 import cn.bin.busic.model.AudioTrack
 import cn.bin.busic.model.PlayMode
 import cn.bin.busic.model.TrackSource
 import cn.bin.busic.playback.AudioTrackMediaItemCodec
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -168,5 +172,25 @@ class PlaybackPersistenceInstrumentedTest {
             val decoded = AudioTrackMediaItemCodec.fromMediaItem(mediaItem)
             assertEquals(original, decoded)
         }
+    }
+
+    @Test
+    fun onboardingFlag_defaultsFalseForFreshInstallAndTrueForLegacyUsers() = runBlocking {
+        // Fresh install: no state file
+        assertFalse(persistence.load().hasCompletedOnboarding)
+
+        // Legacy state file without hasCompletedOnboarding key but with existing user history
+        File(tempDir, "busic_state.json").writeText(
+            """{"recents":["local_1"],"favorites":["local_1"]}""",
+            Charsets.UTF_8
+        )
+        assertTrue(persistence.load().hasCompletedOnboarding)
+
+        // Explicit flag round-trip
+        persistence.save(PersistedBusicData(hasCompletedOnboarding = true))
+        assertTrue(persistence.load().hasCompletedOnboarding)
+
+        persistence.save(PersistedBusicData(hasCompletedOnboarding = false))
+        assertFalse(persistence.load().hasCompletedOnboarding)
     }
 }

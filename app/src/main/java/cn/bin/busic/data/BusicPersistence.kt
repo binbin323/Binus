@@ -84,7 +84,8 @@ data class PersistedBusicData(
     val neteaseCachedTracks: List<AudioTrack> = emptyList(),
     val neteaseLibraryTracks: List<AudioTrack> = emptyList(),
     val lyricOffsetsMs: Map<String, Long> = emptyMap(),
-    val manualLyricBindings: Map<String, Long> = emptyMap()
+    val manualLyricBindings: Map<String, Long> = emptyMap(),
+    val hasCompletedOnboarding: Boolean = false
 )
 
 class BusicPersistence internal constructor(filesDir: File) {
@@ -327,6 +328,19 @@ class BusicPersistence internal constructor(filesDir: File) {
                 }
             }
 
+            val lastTrackId = root.optString("lastTrackId").ifEmpty { null }
+            val hasCompletedOnboarding = if (root.has("hasCompletedOnboarding")) {
+                root.optBoolean("hasCompletedOnboarding", false)
+            } else {
+                // Existing users upgrading from an older version with persisted history skip first-run onboarding
+                favorites.isNotEmpty() ||
+                    recents.isNotEmpty() ||
+                    playlists.isNotEmpty() ||
+                    sources.isNotEmpty() ||
+                    neteaseAccount != null ||
+                    lastTrackId != null
+            }
+
             PersistedBusicData(
                 favoriteTrackIds = favorites,
                 recentTrackIds = recents,
@@ -335,7 +349,7 @@ class BusicPersistence internal constructor(filesDir: File) {
                 onlineTracks = onlineTracks,
                 playMode = playMode,
                 settings = settings,
-                lastTrackId = root.optString("lastTrackId").ifEmpty { null },
+                lastTrackId = lastTrackId,
                 neteaseCookies = neteaseCookies,
                 neteaseAccount = neteaseAccount,
                 neteasePlaylists = neteasePlaylists,
@@ -348,7 +362,8 @@ class BusicPersistence internal constructor(filesDir: File) {
                 neteaseCachedTracks = neteaseCachedTracks,
                 neteaseLibraryTracks = neteaseLibraryTracks,
                 lyricOffsetsMs = lyricOffsetsMs,
-                manualLyricBindings = manualLyricBindings
+                manualLyricBindings = manualLyricBindings,
+                hasCompletedOnboarding = hasCompletedOnboarding
             )
         }.getOrDefault(PersistedBusicData())
     }
@@ -509,6 +524,7 @@ class BusicPersistence internal constructor(filesDir: File) {
                             .forEach { (k, v) -> put(k, v) }
                     }
                 )
+                put("hasCompletedOnboarding", data.hasCompletedOnboarding)
             }
 
             synchronized(stateFileLock) {

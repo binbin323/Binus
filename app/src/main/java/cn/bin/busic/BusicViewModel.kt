@@ -1,9 +1,12 @@
 package cn.bin.busic
 
+import android.Manifest
 import android.app.Application
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Environment
 import androidx.compose.runtime.Immutable
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import cn.bin.busic.data.BusicPersistence
@@ -103,6 +106,11 @@ sealed interface DetailPage {
 @Immutable
 data class BusicUiState(
     val hasAudioPermission: Boolean = false,
+    val hasMediaAudioPermission: Boolean = false,
+    val hasNearbyDevicesPermission: Boolean = false,
+    val hasNotificationPermission: Boolean = false,
+    val hasCompletedOnboarding: Boolean = false,
+    val isOnboardingVisible: Boolean = false,
     val isScanningLocal: Boolean = false,
     val isSyncingOnline: Boolean = false,
     val localTracks: List<AudioTrack> = emptyList(),
@@ -286,7 +294,12 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
     private val lyricsRepository = LyricsRepository(application)
 
     private val _uiState = MutableStateFlow(
-        BusicUiState(hasAudioPermission = checkAudioPermission())
+        BusicUiState(
+            hasAudioPermission = checkAudioPermission(),
+            hasMediaAudioPermission = checkMediaAudioPermission(),
+            hasNearbyDevicesPermission = checkNearbyDevicesPermission(),
+            hasNotificationPermission = checkNotificationPermission()
+        )
     )
     val uiState: StateFlow<BusicUiState> = _uiState.asStateFlow()
 
@@ -372,7 +385,9 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
                     neteaseLibraryTracks = saved.neteaseLibraryTracks,
                     neteaseTrackCache = saved.neteaseCachedTracks.associateBy { t -> t.id },
                     lyricOffsetsMs = saved.lyricOffsetsMs,
-                    manualLyricBindings = saved.manualLyricBindings
+                    manualLyricBindings = saved.manualLyricBindings,
+                    hasCompletedOnboarding = saved.hasCompletedOnboarding,
+                    isOnboardingVisible = !saved.hasCompletedOnboarding
                 )
             }
             initializedPersistence = true
@@ -480,10 +495,68 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
         return Environment.isExternalStorageManager()
     }
 
+    private fun checkMediaAudioPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            getApplication(),
+            Manifest.permission.READ_MEDIA_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun checkNearbyDevicesPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            getApplication(),
+            Manifest.permission.BLUETOOTH_CONNECT
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun checkNotificationPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            getApplication(),
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun updateMediaAudioPermission(granted: Boolean) {
+        _uiState.update { it.copy(hasMediaAudioPermission = granted) }
+    }
+
+    fun updateNearbyDevicesPermission(granted: Boolean) {
+        _uiState.update { it.copy(hasNearbyDevicesPermission = granted) }
+    }
+
+    fun updateNotificationPermission(granted: Boolean) {
+        _uiState.update { it.copy(hasNotificationPermission = granted) }
+    }
+
+    fun completeOnboarding() {
+        _uiState.update {
+            it.copy(
+                hasCompletedOnboarding = true,
+                isOnboardingVisible = false,
+                detailBackStack = emptyList()
+            )
+        }
+        persistNow(immediate = true)
+    }
+
+    fun reopenOnboarding() {
+        _uiState.update { it.copy(isOnboardingVisible = true) }
+    }
+
     fun refreshStoragePermissionAndScan() {
         val granted = checkAudioPermission()
+        val mediaAudioGranted = checkMediaAudioPermission()
+        val nearbyGranted = checkNearbyDevicesPermission()
+        val notifGranted = checkNotificationPermission()
         val wasGranted = _uiState.value.hasAudioPermission
-        _uiState.update { it.copy(hasAudioPermission = granted) }
+        _uiState.update {
+            it.copy(
+                hasAudioPermission = granted,
+                hasMediaAudioPermission = mediaAudioGranted,
+                hasNearbyDevicesPermission = nearbyGranted,
+                hasNotificationPermission = notifGranted
+            )
+        }
         if (granted && (!wasGranted || _uiState.value.localTracks.isEmpty())) {
             scanLocalLibrary()
         }
@@ -1788,7 +1861,8 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
                 neteaseCachedTracks = persistedNeteaseTracks,
                 neteaseLibraryTracks = s.neteaseLibraryTracks.take(250),
                 lyricOffsetsMs = s.lyricOffsetsMs,
-                manualLyricBindings = s.manualLyricBindings
+                manualLyricBindings = s.manualLyricBindings,
+                hasCompletedOnboarding = s.hasCompletedOnboarding
             )
             withContext(NonCancellable) {
                 persistence.save(snapshot)

@@ -634,7 +634,8 @@ fun SettingsScreen(
     onClearRecent: () -> Unit,
     onOpenLocalFolders: () -> Unit,
     onOpenNetease: () -> Unit,
-    onOpenOnlineSources: () -> Unit
+    onOpenOnlineSources: () -> Unit,
+    onOpenOnboarding: () -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
     val scrollBehavior = MiuixScrollBehavior()
@@ -877,6 +878,24 @@ fun SettingsScreen(
                             )
                         },
                         onClick = onClearRecent
+                    )
+                }
+            }
+
+            item(key = "settingsGuideTitle") {
+                SmallTitle(text = "使用引导")
+            }
+
+            item(key = "settingsGuideCard") {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                ) {
+                    ArrowPreference(
+                        title = "重新查看首次引导",
+                        summary = "重新配置系统权限与播放页自定义样式",
+                        onClick = onOpenOnboarding
                     )
                 }
             }

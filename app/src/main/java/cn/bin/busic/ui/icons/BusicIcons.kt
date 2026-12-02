@@ -379,6 +379,39 @@ object BusicIcons {
         }
     }
 
+    val Bluetooth: ImageVector by lazy {
+        icon("Bluetooth") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(7.2f, 7.2f)
+                lineTo(16.8f, 16.2f)
+                lineTo(12f, 20.4f)
+                verticalLineTo(3.6f)
+                lineTo(16.8f, 7.8f)
+                lineTo(7.2f, 16.8f)
+            }
+        }
+    }
+
+    val Check: ImageVector by lazy {
+        icon("Check") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2.3f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(5.5f, 12.4f)
+                lineTo(10.1f, 17f)
+                lineTo(18.8f, 7.5f)
+            }
+        }
+    }
+
     private fun icon(
         name: String,
         block: ImageVector.Builder.() -> Unit
