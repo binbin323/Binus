@@ -158,6 +158,71 @@ class StemSeparationTest {
     }
 
     @Test
+    fun accompanimentModeAlsoRemovesStereoPartOfWidenedVocal() {
+        val sr = 44_100
+        val totalFrames = 24_576
+        val vocalFreq = 660.0
+        val leftInstFreq = 1380.0
+
+        // Centre vocal plus a stereo-widening component (+w on L, -w on R), like a chorus/reverb return
+        val mix = FloatArray(totalFrames * 2)
+        for (n in 0 until totalFrames) {
+            val t = n.toDouble() / sr
+            val voc = 0.28 * sin(2 * PI * vocalFreq * t)
+            val wide = 0.10 * cos(2 * PI * vocalFreq * t)
+            val leftInst = 0.28 * sin(2 * PI * leftInstFreq * t)
+            mix[n * 2] = (voc + wide + leftInst).toFloat()
+            mix[n * 2 + 1] = (voc - wide).toFloat()
+        }
+
+        val out = mix.copyOf()
+        SpectralVocalSeparator(sr).apply { setGainsImmediate(0f, 1f) }
+            .processStereoInterleaved(out, totalFrames, targetVocalGain = 0f, targetAccGain = 1f)
+
+        val measureStart = 12_288
+        val measureLen = 8_192
+        for (ch in 0..1) {
+            val vocDb = toneDb(out, ch, measureStart, measureLen, sr, vocalFreq) -
+                toneDb(mix, ch, measureStart, measureLen, sr, vocalFreq)
+            assertTrue("Widened vocal should drop >= 18 dB on channel $ch, got $vocDb dB", vocDb <= -18.0)
+        }
+        val leftDb = toneDb(out, 0, measureStart, measureLen, sr, leftInstFreq) -
+            toneDb(mix, 0, measureStart, measureLen, sr, leftInstFreq)
+        assertTrue("Hard-left instrument must keep gain within 1 dB, got $leftDb dB", abs(leftDb) < 1.0)
+    }
+
+    @Test
+    fun vocalsOnlyModeRejectsPartiallyPannedInstrument() {
+        val sr = 44_100
+        val totalFrames = 24_576
+        val vocalFreq = 660.0
+        val instFreq = 1380.0
+
+        // Instrument panned ~4.4 dB to the left: strongly correlated L/R but clearly off-centre
+        val mix = FloatArray(totalFrames * 2)
+        for (n in 0 until totalFrames) {
+            val t = n.toDouble() / sr
+            val voc = 0.28 * sin(2 * PI * vocalFreq * t)
+            val inst = 0.28 * sin(2 * PI * instFreq * t)
+            mix[n * 2] = (voc + inst).toFloat()
+            mix[n * 2 + 1] = (voc + 0.6 * inst).toFloat()
+        }
+
+        val out = mix.copyOf()
+        SpectralVocalSeparator(sr).apply { setGainsImmediate(1f, 0f) }
+            .processStereoInterleaved(out, totalFrames, targetVocalGain = 1f, targetAccGain = 0f)
+
+        val measureStart = 12_288
+        val measureLen = 8_192
+        val vocDb = toneDb(out, 0, measureStart, measureLen, sr, vocalFreq) -
+            toneDb(mix, 0, measureStart, measureLen, sr, vocalFreq)
+        val instDb = toneDb(out, 0, measureStart, measureLen, sr, instFreq) -
+            toneDb(mix, 0, measureStart, measureLen, sr, instFreq)
+        assertTrue("Centre vocal should stay within 1 dB, got $vocDb dB", abs(vocDb) < 1.0)
+        assertTrue("Panned instrument must be rejected >= 20 dB in vocals-only, got $instDb dB", instDb <= -20.0)
+    }
+
+    @Test
     fun pcm16FloatConversionsClampAndRoundTripAccurately() {
         assertEquals(0f, pcm16ToFloatSample(0), 0.0001f)
         assertEquals(-1f, pcm16ToFloatSample(Short.MIN_VALUE), 0.0001f)

@@ -1,7 +1,9 @@
 package cn.bin.busic.playback
 
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.log10
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -12,12 +14,19 @@ import kotlin.math.sqrt
  * Algorithm:
  * - 2048-point STFT with 75% overlap (hop = 512, periodic Sqrt-Hann window -> exact COLA unity).
  * - 2-for-1 real stereo FFT packing (1 forward FFT + 1 inverse FFT per hop -> <0.3% mobile CPU).
- * - Smoothed cross-spectral Wiener center-coherence mask (`max(0, P_mid - P_side) / P_mid`)
+ * - Smoothed cross-spectral Wiener center-coherence ratio (`max(0, P_mid - P_side) / P_mid`)
  *   that preserves full stereo width of panned/ambient accompaniment (never collapses to mono).
- * - Raised-cosine vocal frequency band envelope: protects sub-bass & kick drums (<130 Hz) and
- *   cymbal air (>11.5 kHz) inside accompaniment while capturing vocal fundamentals & formants.
+ * - Two direction-specific masks, picked by the sign of `vocalGain - accompanimentGain`:
+ *   - Accompaniment direction: an aggressive mid mask (`ratio^0.7`, band up to 16 kHz) plus a
+ *     side-channel vocal estimate, so the vocal's stereo part (reverb, widening, delays) is
+ *     removed together with its dry centre.
+ *   - Vocal direction: a conservative mid mask (`ratio^1.5`) gated by the pan gain of the
+ *     dominant coherent source, so partially panned instruments are not kept as "vocals".
+ * - Raised-cosine frequency band envelopes protect sub-bass & kick drums (<130 Hz).
  * - Lightweight broadband transient guard so center-panned snare hits retain punch.
  * - Asymmetric attack/release mask smoothing eliminates watery "musical noise" artifacts.
+ *
+ * Parameters were tuned on the MUSDB18 7 s train excerpts and checked on the test excerpts.
  *
  * Algorithmic latency: `FFT_SIZE` samples (~46 ms at 44.1 kHz, ~43 ms at 48 kHz).
  */
@@ -33,7 +42,19 @@ class SpectralVocalSeparator(sampleRateHz: Int = 44_100) {
         private const val STAT_ALPHA = 0.65f     // fast cross-spectral power smoothing (~16ms)
         private const val MASK_ATTACK = 0.68f    // fast vocal lock-on (~14ms)
         private const val MASK_RELEASE = 0.36f   // smooth vocal tail (~30ms)
-        private const val MASK_POWER = 1.15f     // Wiener mask steepness
+        private const val ACC_MASK_POWER = 0.7f  // <1: removes vocal-dominant bins more fully
+        private const val VOCAL_MASK_POWER = 1.5f // >1: keeps only clearly centred bins
+
+        // Vocal-direction pan gate: full pass within 1 dB of centre, closed beyond 4 dB
+        private const val PAN_GATE_START_DB = 1f
+        private const val PAN_GATE_END_DB = 4f
+
+        // Side-channel vocal model: P_sideVocal = DIRECT * P_vocal + TAIL * reverbTail(P_vocal)
+        private const val SIDE_DIRECT_RATIO = 0.3f
+        private const val SIDE_TAIL_RATIO = 0.6f
+        private const val SIDE_TAIL_DECAY = 0.95f  // per hop (~0.26 s energy time constant)
+        private const val SIDE_ATTACK = 0.7f
+        private const val SIDE_RELEASE = 0.4f
 
         // Shared immutable lookup tables (computed once for all instances)
         private val bitRev = IntArray(FFT_SIZE).also { tbl ->
@@ -84,13 +105,19 @@ class SpectralVocalSeparator(sampleRateHz: Int = 44_100) {
     private val fftIm = FloatArray(FFT_SIZE)
 
     // Per-bin spectral statistics & envelopes
-    private val bandWeight = FloatArray(NUM_BINS)
+    private val vocalBandWeight = FloatArray(NUM_BINS)
+    private val accBandWeight = FloatArray(NUM_BINS)
     private val rawPm = FloatArray(NUM_BINS)
     private val rawPs = FloatArray(NUM_BINS)
+    private val rawDiff = FloatArray(NUM_BINS) // |R|^2 - |L|^2
     private val smoothPm = FloatArray(NUM_BINS)
     private val smoothPs = FloatArray(NUM_BINS)
+    private val smoothDiff = FloatArray(NUM_BINS)
     private val runningMagM = FloatArray(NUM_BINS)
-    private val smoothMask = FloatArray(NUM_BINS)
+    private val smoothAccMask = FloatArray(NUM_BINS)
+    private val smoothVocalMask = FloatArray(NUM_BINS)
+    private val sideTail = FloatArray(NUM_BINS)
+    private val smoothSideGain = FloatArray(NUM_BINS)
 
     // Precomputed snare-band bin bounds
     private var snareLoBin = 12
@@ -117,8 +144,12 @@ class SpectralVocalSeparator(sampleRateHz: Int = 44_100) {
         olaBufR.fill(0f)
         smoothPm.fill(0f)
         smoothPs.fill(0f)
+        smoothDiff.fill(0f)
         runningMagM.fill(0f)
-        smoothMask.fill(0f)
+        smoothAccMask.fill(0f)
+        smoothVocalMask.fill(0f)
+        sideTail.fill(0f)
+        smoothSideGain.fill(0f)
         hopCursor = 0
     }
 
@@ -244,6 +275,7 @@ class SpectralVocalSeparator(sampleRateHz: Int = 44_100) {
             val ps = sRe * sRe + sIm * sIm
             rawPm[k] = pm
             rawPs[k] = ps
+            rawDiff[k] = (rRe * rRe + rIm * rIm) - (lRe * lRe + lIm * lIm)
 
             val magM = sqrt(pm)
             val prevMag = runningMagM[k]
@@ -268,43 +300,61 @@ class SpectralVocalSeparator(sampleRateHz: Int = 44_100) {
             1f
         }
 
-        // 5. Second spectral pass: 3-bin freq + temporal smoothed Wiener mask & unity-consistent remix
+        // Turning vocals down (deltaGain < 0) uses the removal masks, turning them up the
+        // extraction mask. Both are tracked every hop so moving the slider never re-primes,
+        // and the switch happens at deltaGain == 0 where the masks have no effect.
+        val useAccMasks = deltaGain < 0f
+
+        // 5. Second spectral pass: 3-bin freq + temporal smoothed Wiener masks & unity-consistent remix
         for (k in 0 until NUM_BINS) {
-            val pmFreq = when (k) {
-                0 -> 0.75f * rawPm[0] + 0.25f * rawPm[1]
-                NUM_BINS - 1 -> 0.25f * rawPm[k - 1] + 0.75f * rawPm[k]
-                else -> 0.20f * rawPm[k - 1] + 0.60f * rawPm[k] + 0.20f * rawPm[k + 1]
-            }
-            val psFreq = when (k) {
-                0 -> 0.75f * rawPs[0] + 0.25f * rawPs[1]
-                NUM_BINS - 1 -> 0.25f * rawPs[k - 1] + 0.75f * rawPs[k]
-                else -> 0.20f * rawPs[k - 1] + 0.60f * rawPs[k] + 0.20f * rawPs[k + 1]
-            }
+            val pmFreq = smoothAcrossBins(rawPm, k)
+            val psFreq = smoothAcrossBins(rawPs, k)
+            val diffFreq = smoothAcrossBins(rawDiff, k)
 
             val smPm = smoothPm[k] * (1f - STAT_ALPHA) + pmFreq * STAT_ALPHA
             val smPs = smoothPs[k] * (1f - STAT_ALPHA) + psFreq * STAT_ALPHA
+            val smDiff = smoothDiff[k] * (1f - STAT_ALPHA) + diffFreq * STAT_ALPHA
             smoothPm[k] = smPm
             smoothPs[k] = smPs
+            smoothDiff[k] = smDiff
 
             // Exact Wiener center-excess ratio: 1.0 for dead-center vocal, 0.0 for hard-panned/stereo instruments
             val centerRatio = ((smPm - smPs).coerceAtLeast(0f) / (smPm + EPS)).coerceIn(0f, 1f)
-            val shapedCenter = if (centerRatio > 0f) centerRatio.pow(MASK_POWER) else 0f
-
-            val band = bandWeight[k]
             val guard = if (k in snareLoBin..snareHiBin) percussiveGuard else 1f
-            val targetMask = (shapedCenter * band * guard).coerceIn(0f, 1f)
 
-            val prevMask = smoothMask[k]
-            val alpha = if (targetMask > prevMask) MASK_ATTACK else MASK_RELEASE
-            val mask = prevMask + (targetMask - prevMask) * alpha
-            smoothMask[k] = mask
+            val accShaped = if (centerRatio > 0f) centerRatio.pow(ACC_MASK_POWER) else 0f
+            val accTarget = (accShaped * accBandWeight[k] * guard).coerceIn(0f, 1f)
+            val accMask = smoothTowards(smoothAccMask[k], accTarget, MASK_ATTACK, MASK_RELEASE)
+            smoothAccMask[k] = accMask
+
+            val vocalShaped = if (centerRatio > 0f) {
+                centerRatio.pow(VOCAL_MASK_POWER) * panGate(smPm - smPs, smDiff)
+            } else {
+                0f
+            }
+            val vocalTarget = (vocalShaped * vocalBandWeight[k] * guard).coerceIn(0f, 1f)
+            val vocalMask = smoothTowards(smoothVocalMask[k], vocalTarget, MASK_ATTACK, MASK_RELEASE)
+            smoothVocalMask[k] = vocalMask
+
+            // Side-channel vocal power: a direct share of the extracted centre vocal plus a decaying
+            // reverb tail of it. Its Wiener share of the side power is removed with the centre vocal.
+            val pVocal = accMask * accMask * rawPm[k]
+            val pSideVocal = SIDE_DIRECT_RATIO * pVocal + SIDE_TAIL_RATIO * sideTail[k]
+            sideTail[k] = sideTail[k] * SIDE_TAIL_DECAY + (1f - SIDE_TAIL_DECAY) * pVocal
+            val sideTarget = (pSideVocal / (smPs + EPS)).coerceAtMost(1f) * accBandWeight[k]
+            val sideGain = smoothTowards(smoothSideGain[k], sideTarget, SIDE_ATTACK, SIDE_RELEASE)
+            smoothSideGain[k] = sideGain
+
+            val mask = if (useAccMasks) accMask else vocalMask
+            val sideMask = if (useAccMasks) sideGain else 0f
 
             if (k == 0 || k == FFT_SIZE / 2) {
                 val lRe = fftRe[k]
                 val rRe = fftIm[k]
                 val vRe = 0.5f * (lRe + rRe) * mask
-                fftRe[k] = gAcc * lRe + deltaGain * vRe
-                fftIm[k] = gAcc * rRe + deltaGain * vRe
+                val vsRe = 0.5f * (lRe - rRe) * sideMask
+                fftRe[k] = gAcc * lRe + deltaGain * (vRe + vsRe)
+                fftIm[k] = gAcc * rRe + deltaGain * (vRe - vsRe)
             } else {
                 val mirror = FFT_SIZE - k
                 val zkRe = fftRe[k]
@@ -319,12 +369,15 @@ class SpectralVocalSeparator(sampleRateHz: Int = 44_100) {
 
                 val vRe = 0.5f * (lRe + rRe) * mask
                 val vIm = 0.5f * (lIm + rIm) * mask
+                val vsRe = 0.5f * (lRe - rRe) * sideMask
+                val vsIm = 0.5f * (lIm - rIm) * sideMask
 
-                // Y_L = gAcc * L + (gVoc - gAcc) * V ;  Y_R = gAcc * R + (gVoc - gAcc) * V
-                val yLRe = gAcc * lRe + deltaGain * vRe
-                val yLIm = gAcc * lIm + deltaGain * vIm
-                val yRRe = gAcc * rRe + deltaGain * vRe
-                val yRIm = gAcc * rIm + deltaGain * vIm
+                // Vocal estimate: V_L = V + Vs, V_R = V - Vs
+                // Y_L = gAcc * L + (gVoc - gAcc) * V_L ;  Y_R = gAcc * R + (gVoc - gAcc) * V_R
+                val yLRe = gAcc * lRe + deltaGain * (vRe + vsRe)
+                val yLIm = gAcc * lIm + deltaGain * (vIm + vsIm)
+                val yRRe = gAcc * rRe + deltaGain * (vRe - vsRe)
+                val yRIm = gAcc * rIm + deltaGain * (vIm - vsIm)
 
                 // Pack back into W = Y_L + j*Y_R (with Hermitian conjugates at mirror)
                 fftRe[k] = yLRe - yRIm
@@ -348,6 +401,36 @@ class SpectralVocalSeparator(sampleRateHz: Int = 44_100) {
         System.arraycopy(inBufR, HOP_SIZE, inBufR, 0, FFT_SIZE - HOP_SIZE)
     }
 
+    private fun smoothAcrossBins(values: FloatArray, k: Int): Float = when (k) {
+        0 -> 0.75f * values[0] + 0.25f * values[1]
+        NUM_BINS - 1 -> 0.25f * values[k - 1] + 0.75f * values[k]
+        else -> 0.20f * values[k - 1] + 0.60f * values[k] + 0.20f * values[k + 1]
+    }
+
+    private fun smoothTowards(prev: Float, target: Float, attack: Float, release: Float): Float {
+        val alpha = if (target > prev) attack else release
+        return prev + (target - prev) * alpha
+    }
+
+    /**
+     * Pan gain `a` of the dominant coherent source under `L = s + nL, R = a*s + nR` with equal,
+     * uncorrelated residuals: `a - 1/a = (P_R - P_L) / Re(L R*)`. Returns 1 near centre and
+     * fades to 0 as `|20 log10 a|` goes from [PAN_GATE_START_DB] to [PAN_GATE_END_DB].
+     */
+    private fun panGate(crossPower: Float, powerDiff: Float): Float {
+        val c = crossPower.coerceAtLeast(1e-12f)
+        val root = sqrt(powerDiff * powerDiff + 4f * c * c)
+        // Rationalised branch for negative diffs avoids cancellation in (diff + root)
+        val gain = if (powerDiff >= 0f) (powerDiff + root) / (2f * c) else (2f * c) / (root - powerDiff)
+        val devDb = abs(20f * log10(gain.coerceAtLeast(1e-6f)))
+        val t = ((devDb - PAN_GATE_START_DB) / (PAN_GATE_END_DB - PAN_GATE_START_DB)).coerceIn(0f, 1f)
+        return when (t) {
+            0f -> 1f
+            1f -> 0f
+            else -> raisedCosineDown(t)
+        }
+    }
+
     private fun rebuildBandWeights() {
         val binHz = sampleRate.toFloat() / FFT_SIZE.toFloat()
         snareLoBin = (240f / binHz).toInt().coerceIn(1, NUM_BINS - 2)
@@ -355,12 +438,20 @@ class SpectralVocalSeparator(sampleRateHz: Int = 44_100) {
 
         for (k in 0 until NUM_BINS) {
             val f = k * binHz
-            bandWeight[k] = when {
+            vocalBandWeight[k] = when {
                 f < 130f -> 0f
                 f < 230f -> raisedCosineUp((f - 130f) / 100f)
                 f <= 7200f -> 1f
                 f < 11500f -> 0.12f + 0.88f * raisedCosineDown((f - 7200f) / 4300f)
                 else -> 0.12f
+            }
+            // Removal keeps working through sibilance & breath; centred cymbal air keeps 40%
+            accBandWeight[k] = when {
+                f < 130f -> 0f
+                f < 230f -> raisedCosineUp((f - 130f) / 100f)
+                f <= 12000f -> 1f
+                f < 16000f -> 0.6f + 0.4f * raisedCosineDown((f - 12000f) / 4000f)
+                else -> 0.6f
             }
         }
     }
