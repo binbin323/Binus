@@ -553,19 +553,11 @@ fun BusicAppRoot(viewModel: BusicViewModel) {
                                         playbackProgress = viewModel.playbackProgress,
                                         isFavorite = state.isFavorite(cur.id),
                                         sleepTimer = state.sleepTimer,
-                                        isQueueOpen = state.isQueueSheetOpen,
                                         isLyricsMode = state.isLyricsMode,
                                         lyricsState = state.lyricsState,
                                         lyricsSettings = state.settings.lyricsSettings,
                                         stemConfig = state.stemConfig,
                                         lyricOffsetMs = state.currentLyricOffsetMs(cur.id),
-                                        manualBoundSongId = state.manualLyricBindings[cur.id],
-                                        isLyricsSettingsSheetOpen = state.isLyricsSettingsSheetOpen,
-                                        isLyricsMatchSheetOpen = state.isLyricsMatchSheetOpen,
-                                        lyricSearchResults = state.lyricSearchResults,
-                                        isSearchingLyrics = state.isSearchingLyrics,
-                                        lyricSearchError = state.lyricSearchError,
-                                        modalBackdrop = modalBackdrop,
                                         expandProgressProvider = expandProgressProvider,
                                         sharedTransitionScope = this@SharedTransitionLayout,
                                         animatedVisibilityScope = this@AnimatedContent,
@@ -580,18 +572,10 @@ fun BusicAppRoot(viewModel: BusicViewModel) {
                                         onAddToPlaylist = viewModel::openAddToPlaylistDialog,
                                         onOpenSleepTimer = { viewModel.setSleepTimerSheetOpen(true) },
                                         onOpenStemMixer = { viewModel.setStemMixerSheetOpen(true) },
-                                        onSetQueueOpen = viewModel::setQueueSheetOpen,
-                                        onJumpQueueIndex = viewModel::jumpToQueueIndex,
-                                        onRemoveQueueIndex = viewModel::removeFromQueue,
+                                        onOpenQueue = { viewModel.setQueueSheetOpen(true) },
                                         onCycleLyricSecondaryMode = viewModel::cycleLyricSecondaryMode,
-                                        onSetLyricsSettingsSheetOpen = viewModel::setLyricsSettingsSheetOpen,
-                                        onSetLyricsMatchSheetOpen = viewModel::setLyricsMatchSheetOpen,
-                                        onAdjustLyricOffset = viewModel::adjustCurrentTrackLyricOffset,
-                                        onResetLyricOffset = viewModel::resetCurrentTrackLyricOffset,
-                                        onUpdateLyricsSettings = viewModel::updateLyricsSettings,
-                                        onSearchLyricsCandidates = viewModel::searchLyricsCandidates,
-                                        onBindManualLyrics = viewModel::bindManualLyrics,
-                                        onClearManualLyricsBinding = viewModel::clearManualLyricsBinding,
+                                        onOpenLyricsSettings = { viewModel.setLyricsSettingsSheetOpen(true) },
+                                        onOpenLyricsMatch = { viewModel.setLyricsMatchSheetOpen(true) },
                                         onReloadLyrics = viewModel::reloadCurrentLyrics
                                     )
                                 }
@@ -601,97 +585,12 @@ fun BusicAppRoot(viewModel: BusicViewModel) {
                 }
             }
 
-            // Deferred Glass Modals & Bottom Sheets (only compose once ever opened)
-            var mountedSleep by remember { mutableStateOf(false) }
-            if (state.isSleepTimerSheetOpen) mountedSleep = true
-            if (mountedSleep) {
-                SleepTimerBottomSheet(
-                    show = state.isSleepTimerSheetOpen,
-                    backdrop = modalBackdrop,
-                    activeOption = state.sleepTimer.activeOption,
-                    badgeText = state.sleepTimer.badgeText,
-                    onSelect = viewModel::selectSleepTimer,
-                    onDismiss = { viewModel.setSleepTimerSheetOpen(false) }
-                )
-            }
-
-            var mountedStemMixer by remember { mutableStateOf(false) }
-            if (state.isStemMixerSheetOpen) mountedStemMixer = true
-            if (mountedStemMixer) {
-                StemMixerBottomSheet(
-                    show = state.isStemMixerSheetOpen,
-                    backdrop = modalBackdrop,
-                    config = state.stemConfig,
-                    onDismiss = { viewModel.setStemMixerSheetOpen(false) },
-                    onSetEnabled = viewModel::setStemSeparationEnabled,
-                    onBalanceChange = viewModel::setStemBalance
-                )
-            }
-
-            var mountedTrackAction by remember { mutableStateOf(false) }
-            if (state.actionSheetTrack != null) mountedTrackAction = true
-            if (mountedTrackAction) {
-                TrackActionBottomSheet(
-                    track = state.actionSheetTrack,
-                    backdrop = modalBackdrop,
-                    isFavorite = state.actionSheetTrack?.let { state.isFavorite(it.id) } ?: false,
-                    onDismiss = { viewModel.openTrackActionSheet(null) },
-                    onPlayNext = viewModel::playNextInQueue,
-                    onToggleFavorite = { track -> viewModel.toggleFavorite(track.id) },
-                    onAddToPlaylist = viewModel::openAddToPlaylistDialog,
-                    onOpenAlbum = { track ->
-                        val albumKey = "${track.source.name}|${track.album}|${track.artist}"
-                        viewModel.openDetail(DetailPage.Album(albumKey))
-                    }
-                )
-            }
-
-            var mountedCreatePl by remember { mutableStateOf(false) }
-            if (state.isCreatePlaylistDialogOpen) mountedCreatePl = true
-            if (mountedCreatePl) {
-                CreatePlaylistDialog(
-                    show = state.isCreatePlaylistDialogOpen,
-                    backdrop = modalBackdrop,
-                    onDismiss = { viewModel.setCreatePlaylistDialogOpen(false) },
-                    onConfirm = { name -> viewModel.createPlaylist(name) }
-                )
-            }
-
-            var mountedAddToPl by remember { mutableStateOf(false) }
-            if (state.addToPlaylistTrack != null) mountedAddToPl = true
-            if (mountedAddToPl) {
-                AddToPlaylistDialog(
-                    track = state.addToPlaylistTrack,
-                    backdrop = modalBackdrop,
-                    playlists = state.playlists,
-                    onDismiss = { viewModel.openAddToPlaylistDialog(null) },
-                    onPickPlaylist = viewModel::addTrackToPlaylist,
-                    onCreateAndAdd = { name, trackId -> viewModel.createPlaylist(name, trackId) }
-                )
-            }
-
-            var mountedAddSource by remember { mutableStateOf(false) }
-            if (state.isAddOnlineSourceDialogOpen) mountedAddSource = true
-            if (mountedAddSource) {
-                AddOnlineSourceDialog(
-                    show = state.isAddOnlineSourceDialogOpen,
-                    backdrop = modalBackdrop,
-                    onDismiss = { viewModel.setAddOnlineSourceDialogOpen(false) },
-                    onConfirm = viewModel::addOnlineSource
-                )
-            }
-
-            var mountedNeteaseLogin by remember { mutableStateOf(false) }
-            if (state.isNeteaseLoginDialogOpen) mountedNeteaseLogin = true
-            if (mountedNeteaseLogin) {
-                NeteaseLoginDialog(
-                    show = state.isNeteaseLoginDialogOpen,
-                    backdrop = modalBackdrop,
-                    onDismiss = { viewModel.setNeteaseLoginDialogOpen(false) },
-                    onQrConfirmed = viewModel::onNeteaseQrLoginSuccess,
-                    onCookieLogin = viewModel::loginNeteaseWithCookie
-                )
-            }
+            // Deferred Glass Modals & Bottom Sheets hoisted at Root Scaffold level
+            BusicRootModals(
+                state = state,
+                viewModel = viewModel,
+                modalBackdrop = modalBackdrop
+            )
         }
 
             if (showSplash) {
@@ -706,6 +605,155 @@ fun BusicAppRoot(viewModel: BusicViewModel) {
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun BusicRootModals(
+    state: BusicUiState,
+    viewModel: BusicViewModel,
+    modalBackdrop: LayerBackdrop
+) {
+    var mountedSleep by remember { mutableStateOf(false) }
+    if (state.isSleepTimerSheetOpen) mountedSleep = true
+    if (mountedSleep) {
+        SleepTimerBottomSheet(
+            show = state.isSleepTimerSheetOpen,
+            backdrop = modalBackdrop,
+            activeOption = state.sleepTimer.activeOption,
+            badgeText = state.sleepTimer.badgeText,
+            onSelect = viewModel::selectSleepTimer,
+            onDismiss = { viewModel.setSleepTimerSheetOpen(false) }
+        )
+    }
+
+    var mountedStemMixer by remember { mutableStateOf(false) }
+    if (state.isStemMixerSheetOpen) mountedStemMixer = true
+    if (mountedStemMixer) {
+        StemMixerBottomSheet(
+            show = state.isStemMixerSheetOpen,
+            backdrop = modalBackdrop,
+            config = state.stemConfig,
+            onDismiss = { viewModel.setStemMixerSheetOpen(false) },
+            onSetEnabled = viewModel::setStemSeparationEnabled,
+            onBalanceChange = viewModel::setStemBalance
+        )
+    }
+
+    var mountedQueue by remember { mutableStateOf(false) }
+    if (state.isQueueSheetOpen) mountedQueue = true
+    if (mountedQueue) {
+        QueueBottomSheet(
+            show = state.isQueueSheetOpen,
+            backdrop = modalBackdrop,
+            playback = state.playback,
+            onDismiss = { viewModel.setQueueSheetOpen(false) },
+            onJumpQueueIndex = viewModel::jumpToQueueIndex,
+            onRemoveQueueIndex = viewModel::removeFromQueue
+        )
+    }
+
+    val currentTrack = state.playback.currentTrack
+    var mountedLyricsSettings by remember { mutableStateOf(false) }
+    if (state.isLyricsSettingsSheetOpen) mountedLyricsSettings = true
+    if (mountedLyricsSettings && currentTrack != null) {
+        LyricsSettingsBottomSheet(
+            show = state.isLyricsSettingsSheetOpen,
+            backdrop = modalBackdrop,
+            settings = state.settings.lyricsSettings,
+            lyricsState = state.lyricsState,
+            offsetMs = state.currentLyricOffsetMs(currentTrack.id),
+            hasManualBinding = state.manualLyricBindings[currentTrack.id] != null,
+            onDismiss = { viewModel.setLyricsSettingsSheetOpen(false) },
+            onAdjustOffset = viewModel::adjustCurrentTrackLyricOffset,
+            onResetOffset = viewModel::resetCurrentTrackLyricOffset,
+            onUpdateSettings = viewModel::updateLyricsSettings,
+            onOpenManualMatch = { viewModel.setLyricsMatchSheetOpen(true) },
+            onClearManualBinding = viewModel::clearManualLyricsBinding,
+            onReloadLyrics = viewModel::reloadCurrentLyrics
+        )
+    }
+
+    var mountedLyricsMatch by remember { mutableStateOf(false) }
+    if (state.isLyricsMatchSheetOpen) mountedLyricsMatch = true
+    if (mountedLyricsMatch && currentTrack != null) {
+        LyricsMatchBottomSheet(
+            show = state.isLyricsMatchSheetOpen,
+            backdrop = modalBackdrop,
+            currentTrack = currentTrack,
+            searchResults = state.lyricSearchResults,
+            isSearching = state.isSearchingLyrics,
+            errorMessage = state.lyricSearchError,
+            boundSongId = state.manualLyricBindings[currentTrack.id],
+            onDismiss = { viewModel.setLyricsMatchSheetOpen(false) },
+            onSearch = viewModel::searchLyricsCandidates,
+            onSelectCandidate = viewModel::bindManualLyrics
+        )
+    }
+
+    var mountedTrackAction by remember { mutableStateOf(false) }
+    if (state.actionSheetTrack != null) mountedTrackAction = true
+    if (mountedTrackAction) {
+        TrackActionBottomSheet(
+            track = state.actionSheetTrack,
+            backdrop = modalBackdrop,
+            isFavorite = state.actionSheetTrack?.let { state.isFavorite(it.id) } ?: false,
+            onDismiss = { viewModel.openTrackActionSheet(null) },
+            onPlayNext = viewModel::playNextInQueue,
+            onToggleFavorite = { track -> viewModel.toggleFavorite(track.id) },
+            onAddToPlaylist = viewModel::openAddToPlaylistDialog,
+            onOpenAlbum = { track ->
+                val albumKey = "${track.source.name}|${track.album}|${track.artist}"
+                viewModel.openDetail(DetailPage.Album(albumKey))
+            }
+        )
+    }
+
+    var mountedCreatePl by remember { mutableStateOf(false) }
+    if (state.isCreatePlaylistDialogOpen) mountedCreatePl = true
+    if (mountedCreatePl) {
+        CreatePlaylistDialog(
+            show = state.isCreatePlaylistDialogOpen,
+            backdrop = modalBackdrop,
+            onDismiss = { viewModel.setCreatePlaylistDialogOpen(false) },
+            onConfirm = { name -> viewModel.createPlaylist(name) }
+        )
+    }
+
+    var mountedAddToPl by remember { mutableStateOf(false) }
+    if (state.addToPlaylistTrack != null) mountedAddToPl = true
+    if (mountedAddToPl) {
+        AddToPlaylistDialog(
+            track = state.addToPlaylistTrack,
+            backdrop = modalBackdrop,
+            playlists = state.playlists,
+            onDismiss = { viewModel.openAddToPlaylistDialog(null) },
+            onPickPlaylist = viewModel::addTrackToPlaylist,
+            onCreateAndAdd = { name, trackId -> viewModel.createPlaylist(name, trackId) }
+        )
+    }
+
+    var mountedAddSource by remember { mutableStateOf(false) }
+    if (state.isAddOnlineSourceDialogOpen) mountedAddSource = true
+    if (mountedAddSource) {
+        AddOnlineSourceDialog(
+            show = state.isAddOnlineSourceDialogOpen,
+            backdrop = modalBackdrop,
+            onDismiss = { viewModel.setAddOnlineSourceDialogOpen(false) },
+            onConfirm = viewModel::addOnlineSource
+        )
+    }
+
+    var mountedNeteaseLogin by remember { mutableStateOf(false) }
+    if (state.isNeteaseLoginDialogOpen) mountedNeteaseLogin = true
+    if (mountedNeteaseLogin) {
+        NeteaseLoginDialog(
+            show = state.isNeteaseLoginDialogOpen,
+            backdrop = modalBackdrop,
+            onDismiss = { viewModel.setNeteaseLoginDialogOpen(false) },
+            onQrConfirmed = viewModel::onNeteaseQrLoginSuccess,
+            onCookieLogin = viewModel::loginNeteaseWithCookie
+        )
     }
 }
 

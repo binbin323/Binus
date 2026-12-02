@@ -1380,7 +1380,7 @@ private fun LyricsUtilityToolbar(
                         .clip(CircleShape)
                         .background(pillBgColor)
                         .bouncyClickable(pressedScale = 0.90f, onClick = onOpenMatch)
-                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
                 ) {
                     Text(
                         text = sourceLabel,

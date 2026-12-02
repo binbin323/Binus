@@ -47,6 +47,8 @@ import cn.bin.busic.model.LyricBottomControlStyle
 import cn.bin.busic.model.LyricFontSize
 import cn.bin.busic.model.LyricsDisplaySettings
 import cn.bin.busic.model.LyricsLoadState
+import cn.bin.busic.playback.PlaybackSnapshot
+import cn.bin.busic.ui.components.MiniEqualizerBars
 import cn.bin.busic.ui.components.TrackArtwork
 import cn.bin.busic.ui.components.groupedCardShape
 import cn.bin.busic.ui.components.rememberExtraPaddingValues
@@ -58,6 +60,7 @@ import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
@@ -511,6 +514,120 @@ fun LyricsMatchBottomSheet(
                                         )
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun QueueBottomSheet(
+    show: Boolean,
+    backdrop: LayerBackdrop,
+    playback: PlaybackSnapshot,
+    onDismiss: () -> Unit,
+    onJumpQueueIndex: (Int) -> Unit,
+    onRemoveQueueIndex: (Int) -> Unit
+) {
+    GlassBottomSheet(
+        show = show,
+        backdrop = backdrop,
+        progressiveBlur = false,
+        title = "当前播放队列 (${playback.queue.size})",
+        onDismissRequest = onDismiss
+    ) { sheetPadding ->
+        if (playback.queue.isEmpty()) {
+            Text(
+                text = "当前队列为空",
+                style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier
+                    .padding(sheetPadding)
+                    .padding(vertical = 24.dp)
+            )
+        } else {
+            val queueCount = playback.queue.size
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 400.dp)
+                    .overScrollVertical(),
+                contentPadding = rememberExtraPaddingValues(
+                    base = sheetPadding,
+                    extraTop = 4.dp,
+                    extraBottom = 16.dp
+                )
+            ) {
+                itemsIndexed(
+                    items = playback.queue,
+                    key = { index, item -> "${index}_${item.id}" },
+                    contentType = { _, _ -> "queueRow" }
+                ) { index, item ->
+                    val isCurrent = index == playback.currentIndex
+                    val rowShape = groupedCardShape(index, queueCount)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(rowShape)
+                            .background(MiuixTheme.colorScheme.surfaceContainer)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onJumpQueueIndex(index) }
+                                .padding(start = 16.dp, end = 8.dp, top = 11.dp, bottom = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (isCurrent) {
+                                MiniEqualizerBars(
+                                    isPlaying = playback.isPlaying,
+                                    barColor = MiuixTheme.colorScheme.primary
+                                )
+                            } else {
+                                Text(
+                                    text = "${index + 1}",
+                                    style = MiuixTheme.textStyles.footnote1,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                )
+                            }
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = item.title,
+                                    style = MiuixTheme.textStyles.body1,
+                                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (isCurrent) {
+                                        MiuixTheme.colorScheme.primary
+                                    } else {
+                                        MiuixTheme.colorScheme.onSurface
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${item.artist} · ${item.formatBadge}",
+                                    style = MiuixTheme.textStyles.footnote1,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            IconButton(
+                                onClick = { onRemoveQueueIndex(index) },
+                                minWidth = 32.dp,
+                                minHeight = 32.dp
+                            ) {
+                                Icon(
+                                    imageVector = BusicIcons.Close,
+                                    contentDescription = "移出队列",
+                                    tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    modifier = Modifier.size(16.dp)
+                                )
                             }
                         }
                     }

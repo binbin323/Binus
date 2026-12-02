@@ -38,15 +38,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -65,7 +62,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -83,12 +79,9 @@ import cn.bin.busic.model.StemSeparationConfig
 import cn.bin.busic.model.formatDurationMs
 import cn.bin.busic.playback.PlaybackProgress
 import cn.bin.busic.playback.PlaybackSnapshot
-import cn.bin.busic.ui.components.MiniEqualizerBars
 import cn.bin.busic.ui.components.SharedPlayerArtwork
 import cn.bin.busic.ui.components.SharedPlayerPlayButton
 import cn.bin.busic.ui.components.SharedPlayerTrackMeta
-import cn.bin.busic.ui.components.groupedCardShape
-import cn.bin.busic.ui.components.rememberExtraPaddingValues
 import cn.bin.busic.ui.icons.BusicIcons
 import cn.bin.busic.ui.motion.BusicMotion
 import cn.bin.busic.ui.motion.BusicPlayerSharedKeys
@@ -98,14 +91,10 @@ import cn.bin.busic.ui.theme.QuickFavoritesAccent
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Slider
 import top.yukonga.miuix.kmp.basic.SliderDefaults
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.blur.LayerBackdrop
-import top.yukonga.miuix.kmp.glass.GlassBottomSheet
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.utils.overScrollVertical
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalSharedTransitionApi::class)
@@ -115,19 +104,11 @@ fun NowPlayingOverlay(
     playbackProgress: StateFlow<PlaybackProgress>,
     isFavorite: Boolean,
     sleepTimer: SleepTimerState,
-    isQueueOpen: Boolean,
     isLyricsMode: Boolean,
     lyricsState: LyricsLoadState,
     lyricsSettings: LyricsDisplaySettings,
     stemConfig: StemSeparationConfig,
     lyricOffsetMs: Long,
-    manualBoundSongId: Long?,
-    isLyricsSettingsSheetOpen: Boolean,
-    isLyricsMatchSheetOpen: Boolean,
-    lyricSearchResults: List<AudioTrack>,
-    isSearchingLyrics: Boolean,
-    lyricSearchError: String?,
-    modalBackdrop: LayerBackdrop,
     expandProgressProvider: () -> Float,
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
@@ -142,18 +123,10 @@ fun NowPlayingOverlay(
     onAddToPlaylist: (AudioTrack) -> Unit,
     onOpenSleepTimer: () -> Unit,
     onOpenStemMixer: () -> Unit,
-    onSetQueueOpen: (Boolean) -> Unit,
-    onJumpQueueIndex: (Int) -> Unit,
-    onRemoveQueueIndex: (Int) -> Unit,
+    onOpenQueue: () -> Unit,
     onCycleLyricSecondaryMode: (hasTranslation: Boolean, hasRomaji: Boolean) -> Unit,
-    onSetLyricsSettingsSheetOpen: (Boolean) -> Unit,
-    onSetLyricsMatchSheetOpen: (Boolean) -> Unit,
-    onAdjustLyricOffset: (Long) -> Unit,
-    onResetLyricOffset: () -> Unit,
-    onUpdateLyricsSettings: ((LyricsDisplaySettings) -> LyricsDisplaySettings) -> Unit,
-    onSearchLyricsCandidates: (String) -> Unit,
-    onBindManualLyrics: (Long) -> Unit,
-    onClearManualLyricsBinding: () -> Unit,
+    onOpenLyricsSettings: () -> Unit,
+    onOpenLyricsMatch: () -> Unit,
     onReloadLyrics: () -> Unit
 ) {
     val track = playback.currentTrack ?: return
@@ -362,73 +335,23 @@ fun NowPlayingOverlay(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 // Top Chrome (always accepts swipe-down dismiss even in Lyrics Mode)
-                Column(
+                NowPlayingTopChrome(
+                    isLyricsMode = isLyricsMode,
+                    sleepTimer = sleepTimer,
+                    grabberColor = grabberColor,
+                    pillBgColor = pillBgColor,
+                    pillActiveColor = pillActiveColor,
+                    fgColor = fgColor,
+                    subFgColor = subFgColor,
+                    activeAccentColor = activeAccentColor,
+                    nonSharedControlModifier = nonSharedControlModifier,
+                    onClose = onClose,
+                    onSetLyricsMode = onSetLyricsMode,
+                    onOpenSleepTimer = onOpenSleepTimer,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .then(if (isLyricsMode) swipeDismissModifier else Modifier),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    // Subtle iOS Sheet Grabber Handle (swipe down or tap to collapse)
-                    Box(
-                        modifier = nonSharedControlModifier
-                            .bouncyClickable(pressedScale = 0.88f, onClick = onClose)
-                            .padding(horizontal = 24.dp, vertical = 6.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .width(40.dp)
-                                .height(4.5.dp)
-                                .clip(CircleShape)
-                                .background(grabberColor)
-                        )
-                    }
-
-                    // Top Controls Row: Centered Segmented Cover/Lyrics Switch | Sleep Timer
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(40.dp)
-                            .then(nonSharedControlModifier)
-                    ) {
-                        Box(modifier = Modifier.align(Alignment.Center)) {
-                            CoverLyricsTopPillSwitch(
-                                isLyricsMode = isLyricsMode,
-                                pillBgColor = pillBgColor,
-                                pillActiveColor = pillActiveColor,
-                                activeTextColor = fgColor,
-                                inactiveTextColor = subFgColor,
-                                onSelect = onSetLyricsMode
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier.align(Alignment.CenterEnd),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (sleepTimer.isActive) {
-                                Text(
-                                    text = sleepTimer.badgeText,
-                                    style = MiuixTheme.textStyles.footnote1,
-                                    color = activeAccentColor,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .bouncyClickable(pressedScale = 0.82f, onClick = onOpenSleepTimer),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = BusicIcons.Timer,
-                                    contentDescription = "定时关闭",
-                                    tint = if (sleepTimer.isActive) activeAccentColor else fgColor
-                                )
-                            }
-                        }
-                    }
-                }
+                        .then(if (isLyricsMode) swipeDismissModifier else Modifier)
+                )
 
                 Spacer(modifier = Modifier.height(6.dp))
 
@@ -569,8 +492,8 @@ fun NowPlayingOverlay(
                                 onSeekTo = onSeekTo,
                                 onCycleSecondaryMode = onCycleLyricSecondaryMode,
                                 onOpenStemMixer = onOpenStemMixer,
-                                onOpenSettingsSheet = { onSetLyricsSettingsSheetOpen(true) },
-                                onOpenMatchSheet = { onSetLyricsMatchSheetOpen(true) },
+                                onOpenSettingsSheet = onOpenLyricsSettings,
+                                onOpenMatchSheet = onOpenLyricsMatch,
                                 onReloadLyrics = onReloadLyrics
                             )
                         }
@@ -592,7 +515,12 @@ fun NowPlayingOverlay(
                                 playbackProgress = playbackProgress,
                                 lyricOffsetMs = lyricOffsetMs,
                                 textColor = subFgColor,
-                                onOpenLyrics = { onSetLyricsMode(true) }
+                                onOpenLyrics = {
+                                    onSetLyricsMode(true)
+                                    if (lyricsState is LyricsLoadState.Empty) {
+                                        onOpenLyricsMatch()
+                                    }
+                                }
                             )
                         }
                     }
@@ -762,289 +690,271 @@ fun NowPlayingOverlay(
                 val useCompactTransport = isLyricsMode &&
                     lyricsSettings.bottomControlStyle == LyricBottomControlStyle.COMPACT
 
-                Column(
+                NowPlayingBottomTransport(
+                    trackId = track.id,
+                    playback = playback,
+                    playbackProgress = playbackProgress,
+                    isAmbient = isAmbient,
+                    useCompactTransport = useCompactTransport,
+                    fgColor = fgColor,
+                    subFgColor = subFgColor,
+                    playBtnContainerColor = playBtnContainerColor,
+                    playBtnContentColor = playBtnContentColor,
+                    nonSharedControlModifier = nonSharedControlModifier,
+                    sharedTransitionScope = sharedTransitionScope,
+                    animatedVisibilityScope = animatedVisibilityScope,
+                    onSeekTo = onSeekTo,
+                    onCyclePlayMode = onCyclePlayMode,
+                    onSkipPrevious = onSkipPrevious,
+                    onTogglePlay = onTogglePlay,
+                    onSkipNext = onSkipNext,
+                    onOpenQueue = onOpenQueue,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .then(if (isLyricsMode) swipeDismissModifier else Modifier),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Spacer(modifier = Modifier.height(if (useCompactTransport) 8.dp else 14.dp))
-
-                    // Isolated Slider Scrubber & Timestamps (only this leaf recomposes on 300ms progress ticks)
-                    NowPlayingScrubber(
-                        trackId = track.id,
-                        playbackProgress = playbackProgress,
-                        isAmbient = isAmbient,
-                        timestampColor = subFgColor,
-                        onSeekTo = onSeekTo,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(nonSharedControlModifier)
-                    )
-
-                    Spacer(modifier = Modifier.height(if (useCompactTransport) 10.dp else 18.dp))
-
-                    // Primary Transport Controls (Center Play/Pause Button Reused via Shared Element)
-                    val playBtnSize by animateDpAsState(
-                        targetValue = if (useCompactTransport) 52.dp else 68.dp,
-                        animationSpec = BusicMotion.snappySpring(0.82f, 420f),
-                        label = "playBtnSize"
-                    )
-                    val playIconSize by animateDpAsState(
-                        targetValue = if (useCompactTransport) 24.dp else 30.dp,
-                        animationSpec = BusicMotion.snappySpring(0.82f, 420f),
-                        label = "playIconSize"
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = if (useCompactTransport) {
-                            Arrangement.spacedBy(28.dp, Alignment.CenterHorizontally)
-                        } else {
-                            Arrangement.SpaceBetween
-                        }
-                    ) {
-                        if (!useCompactTransport) {
-                            Box(
-                                modifier = nonSharedControlModifier
-                                    .size(44.dp)
-                                    .bouncyClickable(pressedScale = 0.78f, onClick = onCyclePlayMode),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                AnimatedContent(
-                                    targetState = playback.playMode,
-                                    transitionSpec = {
-                                        (scaleIn(BusicMotion.bouncySpring(0.45f, 520f), initialScale = 0.6f) + fadeIn(tween(120)))
-                                            .togetherWith(scaleOut(tween(100), targetScale = 0.6f) + fadeOut(tween(100)))
-                                    },
-                                    label = "playModeIcon"
-                                ) { mode ->
-                                    val modeIcon = when (mode) {
-                                        PlayMode.ORDER -> BusicIcons.RepeatAll
-                                        PlayMode.SHUFFLE -> BusicIcons.Shuffle
-                                        PlayMode.SINGLE -> BusicIcons.RepeatOne
-                                    }
-                                    Icon(
-                                        imageVector = modeIcon,
-                                        contentDescription = mode.label,
-                                        tint = fgColor,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                }
-                            }
-                        }
-
-                        Box(
-                            modifier = nonSharedControlModifier
-                                .size(if (useCompactTransport) 44.dp else 52.dp)
-                                .bouncyClickable(pressedScale = 0.78f, onClick = onSkipPrevious),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = BusicIcons.SkipPrevious,
-                                contentDescription = "上一首",
-                                tint = fgColor,
-                                modifier = Modifier.size(if (useCompactTransport) 26.dp else 32.dp)
-                            )
-                        }
-
-                        SharedPlayerPlayButton(
-                            isPlaying = playback.isPlaying,
-                            buttonSize = playBtnSize,
-                            iconSize = playIconSize,
-                            onClick = onTogglePlay,
-                            sharedTransitionScope = sharedTransitionScope,
-                            animatedVisibilityScope = animatedVisibilityScope,
-                            enableSharedElement = true,
-                            restingShadowElevation = if (useCompactTransport) 6.dp else 10.dp,
-                            pressedScale = 0.82f,
-                            containerColor = playBtnContainerColor,
-                            contentColor = playBtnContentColor
-                        )
-
-                        Box(
-                            modifier = nonSharedControlModifier
-                                .size(if (useCompactTransport) 44.dp else 52.dp)
-                                .bouncyClickable(pressedScale = 0.78f, onClick = onSkipNext),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = BusicIcons.SkipNext,
-                                contentDescription = "下一首",
-                                tint = fgColor,
-                                modifier = Modifier.size(if (useCompactTransport) 26.dp else 32.dp)
-                            )
-                        }
-
-                        if (!useCompactTransport) {
-                            Box(
-                                modifier = nonSharedControlModifier
-                                    .size(44.dp)
-                                    .bouncyClickable(pressedScale = 0.78f) { onSetQueueOpen(true) },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = BusicIcons.Playlist,
-                                    contentDescription = "播放队列",
-                                    tint = fgColor,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-                }
-            }
-        }
-    }
-
-    // Defer GlassBottomSheet compositions until actually opened
-    var hasOpenedQueue by remember { mutableStateOf(false) }
-    if (isQueueOpen) hasOpenedQueue = true
-
-    if (hasOpenedQueue || isQueueOpen) {
-        GlassBottomSheet(
-            show = isQueueOpen,
-            backdrop = modalBackdrop,
-            progressiveBlur = false,
-            title = "当前播放队列 (${playback.queue.size})",
-            onDismissRequest = { onSetQueueOpen(false) }
-        ) { sheetPadding ->
-            if (playback.queue.isEmpty()) {
-                Text(
-                    text = "当前队列为空",
-                    style = MiuixTheme.textStyles.body2,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    modifier = Modifier
-                        .padding(sheetPadding)
-                        .padding(vertical = 24.dp)
+                        .then(if (isLyricsMode) swipeDismissModifier else Modifier)
                 )
-            } else {
-                val queueCount = playback.queue.size
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 400.dp)
-                        .overScrollVertical(),
-                    contentPadding = rememberExtraPaddingValues(
-                        base = sheetPadding,
-                        extraTop = 4.dp,
-                        extraBottom = 16.dp
+            }
+        }
+    }
+}
+
+@Composable
+private fun NowPlayingTopChrome(
+    isLyricsMode: Boolean,
+    sleepTimer: SleepTimerState,
+    grabberColor: Color,
+    pillBgColor: Color,
+    pillActiveColor: Color,
+    fgColor: Color,
+    subFgColor: Color,
+    activeAccentColor: Color,
+    nonSharedControlModifier: Modifier,
+    onClose: () -> Unit,
+    onSetLyricsMode: (Boolean) -> Unit,
+    onOpenSleepTimer: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // Subtle iOS Sheet Grabber Handle (swipe down or tap to collapse)
+        Box(
+            modifier = nonSharedControlModifier
+                .bouncyClickable(pressedScale = 0.88f, onClick = onClose)
+                .padding(horizontal = 24.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(40.dp)
+                    .height(4.5.dp)
+                    .clip(CircleShape)
+                    .background(grabberColor)
+            )
+        }
+
+        // Top Controls Row: Centered Segmented Cover/Lyrics Switch | Sleep Timer
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(40.dp)
+                .then(nonSharedControlModifier)
+        ) {
+            Box(modifier = Modifier.align(Alignment.Center)) {
+                CoverLyricsTopPillSwitch(
+                    isLyricsMode = isLyricsMode,
+                    pillBgColor = pillBgColor,
+                    pillActiveColor = pillActiveColor,
+                    activeTextColor = fgColor,
+                    inactiveTextColor = subFgColor,
+                    onSelect = onSetLyricsMode
+                )
+            }
+
+            Row(
+                modifier = Modifier.align(Alignment.CenterEnd),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (sleepTimer.isActive) {
+                    Text(
+                        text = sleepTimer.badgeText,
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = activeAccentColor,
+                        fontWeight = FontWeight.SemiBold
                     )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .bouncyClickable(pressedScale = 0.82f, onClick = onOpenSleepTimer),
+                    contentAlignment = Alignment.Center
                 ) {
-                    itemsIndexed(
-                        items = playback.queue,
-                        key = { index, item -> "${index}_${item.id}" },
-                        contentType = { _, _ -> "queueRow" }
-                    ) { index, item ->
-                        val isCurrent = index == playback.currentIndex
-                        val rowShape = groupedCardShape(index, queueCount)
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(rowShape)
-                                .background(MiuixTheme.colorScheme.surfaceContainer)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onJumpQueueIndex(index) }
-                                    .padding(start = 16.dp, end = 8.dp, top = 11.dp, bottom = 11.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                if (isCurrent) {
-                                    MiniEqualizerBars(
-                                        isPlaying = playback.isPlaying,
-                                        barColor = MiuixTheme.colorScheme.primary
-                                    )
-                                } else {
-                                    Text(
-                                        text = "${index + 1}",
-                                        style = MiuixTheme.textStyles.footnote1,
-                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                    )
-                                }
-
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = item.title,
-                                        style = MiuixTheme.textStyles.body1,
-                                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (isCurrent) {
-                                            MiuixTheme.colorScheme.primary
-                                        } else {
-                                            MiuixTheme.colorScheme.onSurface
-                                        },
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "${item.artist} · ${item.formatBadge}",
-                                        style = MiuixTheme.textStyles.footnote1,
-                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-
-                                IconButton(
-                                    onClick = { onRemoveQueueIndex(index) },
-                                    minWidth = 32.dp,
-                                    minHeight = 32.dp
-                                ) {
-                                    Icon(
-                                        imageVector = BusicIcons.Close,
-                                        contentDescription = "移出队列",
-                                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    Icon(
+                        imageVector = BusicIcons.Timer,
+                        contentDescription = "定时关闭",
+                        tint = if (sleepTimer.isActive) activeAccentColor else fgColor
+                    )
                 }
             }
         }
     }
+}
 
-    var hasOpenedLyricsSettings by remember { mutableStateOf(false) }
-    if (isLyricsSettingsSheetOpen) hasOpenedLyricsSettings = true
-    if (hasOpenedLyricsSettings || isLyricsSettingsSheetOpen) {
-        LyricsSettingsBottomSheet(
-            show = isLyricsSettingsSheetOpen,
-            backdrop = modalBackdrop,
-            settings = lyricsSettings,
-            lyricsState = lyricsState,
-            offsetMs = lyricOffsetMs,
-            hasManualBinding = manualBoundSongId != null,
-            onDismiss = { onSetLyricsSettingsSheetOpen(false) },
-            onAdjustOffset = onAdjustLyricOffset,
-            onResetOffset = onResetLyricOffset,
-            onUpdateSettings = onUpdateLyricsSettings,
-            onOpenManualMatch = { onSetLyricsMatchSheetOpen(true) },
-            onClearManualBinding = onClearManualLyricsBinding,
-            onReloadLyrics = onReloadLyrics
-        )
-    }
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+private fun NowPlayingBottomTransport(
+    trackId: String,
+    playback: PlaybackSnapshot,
+    playbackProgress: StateFlow<PlaybackProgress>,
+    isAmbient: Boolean,
+    useCompactTransport: Boolean,
+    fgColor: Color,
+    subFgColor: Color,
+    playBtnContainerColor: Color,
+    playBtnContentColor: Color,
+    nonSharedControlModifier: Modifier,
+    sharedTransitionScope: SharedTransitionScope,
+    animatedVisibilityScope: AnimatedVisibilityScope,
+    onSeekTo: (Long) -> Unit,
+    onCyclePlayMode: () -> Unit,
+    onSkipPrevious: () -> Unit,
+    onTogglePlay: () -> Unit,
+    onSkipNext: () -> Unit,
+    onOpenQueue: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Spacer(modifier = Modifier.height(if (useCompactTransport) 8.dp else 14.dp))
 
-    var hasOpenedLyricsMatch by remember { mutableStateOf(false) }
-    if (isLyricsMatchSheetOpen) hasOpenedLyricsMatch = true
-    if (hasOpenedLyricsMatch || isLyricsMatchSheetOpen) {
-        LyricsMatchBottomSheet(
-            show = isLyricsMatchSheetOpen,
-            backdrop = modalBackdrop,
-            currentTrack = track,
-            searchResults = lyricSearchResults,
-            isSearching = isSearchingLyrics,
-            errorMessage = lyricSearchError,
-            boundSongId = manualBoundSongId,
-            onDismiss = { onSetLyricsMatchSheetOpen(false) },
-            onSearch = onSearchLyricsCandidates,
-            onSelectCandidate = onBindManualLyrics
+        // Isolated Slider Scrubber & Timestamps (only this leaf recomposes on 300ms progress ticks)
+        NowPlayingScrubber(
+            trackId = trackId,
+            playbackProgress = playbackProgress,
+            isAmbient = isAmbient,
+            timestampColor = subFgColor,
+            onSeekTo = onSeekTo,
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(nonSharedControlModifier)
         )
+
+        Spacer(modifier = Modifier.height(if (useCompactTransport) 10.dp else 18.dp))
+
+        // Primary Transport Controls (Center Play/Pause Button Reused via Shared Element)
+        val playBtnSize by animateDpAsState(
+            targetValue = if (useCompactTransport) 52.dp else 68.dp,
+            animationSpec = BusicMotion.snappySpring(0.82f, 420f),
+            label = "playBtnSize"
+        )
+        val playIconSize by animateDpAsState(
+            targetValue = if (useCompactTransport) 24.dp else 30.dp,
+            animationSpec = BusicMotion.snappySpring(0.82f, 420f),
+            label = "playIconSize"
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = if (useCompactTransport) {
+                Arrangement.spacedBy(28.dp, Alignment.CenterHorizontally)
+            } else {
+                Arrangement.SpaceBetween
+            }
+        ) {
+            if (!useCompactTransport) {
+                Box(
+                    modifier = nonSharedControlModifier
+                        .size(44.dp)
+                        .bouncyClickable(pressedScale = 0.78f, onClick = onCyclePlayMode),
+                    contentAlignment = Alignment.Center
+                ) {
+                    AnimatedContent(
+                        targetState = playback.playMode,
+                        transitionSpec = {
+                            (scaleIn(BusicMotion.bouncySpring(0.45f, 520f), initialScale = 0.6f) + fadeIn(tween(120)))
+                                .togetherWith(scaleOut(tween(100), targetScale = 0.6f) + fadeOut(tween(100)))
+                        },
+                        label = "playModeIcon"
+                    ) { mode ->
+                        val modeIcon = when (mode) {
+                            PlayMode.ORDER -> BusicIcons.RepeatAll
+                            PlayMode.SHUFFLE -> BusicIcons.Shuffle
+                            PlayMode.SINGLE -> BusicIcons.RepeatOne
+                        }
+                        Icon(
+                            imageVector = modeIcon,
+                            contentDescription = mode.label,
+                            tint = fgColor,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            }
+
+            Box(
+                modifier = nonSharedControlModifier
+                    .size(if (useCompactTransport) 44.dp else 52.dp)
+                    .bouncyClickable(pressedScale = 0.78f, onClick = onSkipPrevious),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = BusicIcons.SkipPrevious,
+                    contentDescription = "上一首",
+                    tint = fgColor,
+                    modifier = Modifier.size(if (useCompactTransport) 26.dp else 32.dp)
+                )
+            }
+
+            SharedPlayerPlayButton(
+                isPlaying = playback.isPlaying,
+                buttonSize = playBtnSize,
+                iconSize = playIconSize,
+                onClick = onTogglePlay,
+                sharedTransitionScope = sharedTransitionScope,
+                animatedVisibilityScope = animatedVisibilityScope,
+                enableSharedElement = true,
+                restingShadowElevation = if (useCompactTransport) 6.dp else 10.dp,
+                pressedScale = 0.82f,
+                containerColor = playBtnContainerColor,
+                contentColor = playBtnContentColor
+            )
+
+            Box(
+                modifier = nonSharedControlModifier
+                    .size(if (useCompactTransport) 44.dp else 52.dp)
+                    .bouncyClickable(pressedScale = 0.78f, onClick = onSkipNext),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = BusicIcons.SkipNext,
+                    contentDescription = "下一首",
+                    tint = fgColor,
+                    modifier = Modifier.size(if (useCompactTransport) 26.dp else 32.dp)
+                )
+            }
+
+            if (!useCompactTransport) {
+                Box(
+                    modifier = nonSharedControlModifier
+                        .size(44.dp)
+                        .bouncyClickable(pressedScale = 0.78f, onClick = onOpenQueue),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = BusicIcons.Playlist,
+                        contentDescription = "播放队列",
+                        tint = fgColor,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
     }
 }
 
