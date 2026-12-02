@@ -354,6 +354,31 @@ object BusicIcons {
         }
     }
 
+    val StemMix: ImageVector by lazy {
+        icon("StemMix") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                // Split stem wave / vocal-accompaniment fader glyph
+                moveTo(6.5f, 4.5f)
+                verticalLineTo(19.5f)
+                moveTo(12f, 4.5f)
+                verticalLineTo(19.5f)
+                moveTo(17.5f, 4.5f)
+                verticalLineTo(19.5f)
+                moveTo(4.5f, 9f)
+                horizontalLineTo(8.5f)
+                moveTo(10f, 15f)
+                horizontalLineTo(14f)
+                moveTo(15.5f, 10.5f)
+                horizontalLineTo(19.5f)
+            }
+        }
+    }
+
     private fun icon(
         name: String,
         block: ImageVector.Builder.() -> Unit

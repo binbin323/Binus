@@ -29,14 +29,19 @@ import cn.bin.busic.model.PlayMode
 import cn.bin.busic.model.PlaybackSettings
 import cn.bin.busic.model.SleepTimerOption
 import cn.bin.busic.model.SleepTimerState
+import cn.bin.busic.model.StemEngineStatus
+import cn.bin.busic.model.StemPreset
+import cn.bin.busic.model.StemSeparationConfig
 import cn.bin.busic.model.TrackSortOrder
 import cn.bin.busic.model.TrackSource
 import cn.bin.busic.model.UserPlaylist
 import cn.bin.busic.playback.BusicPlayerEngine
 import cn.bin.busic.playback.LivePlaybackConfig
+import cn.bin.busic.playback.LiveStemController
 import cn.bin.busic.playback.PlaybackProgress
 import cn.bin.busic.playback.PlaybackSnapshot
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -117,7 +122,10 @@ data class BusicUiState(
     val isQueueSheetOpen: Boolean = false,
     val isLyricsSettingsSheetOpen: Boolean = false,
     val isLyricsMatchSheetOpen: Boolean = false,
+    val isStemMixerSheetOpen: Boolean = false,
     val isSleepTimerSheetOpen: Boolean = false,
+    val stemConfig: StemSeparationConfig = StemSeparationConfig(),
+    val stemStatus: StemEngineStatus = StemEngineStatus(),
     val isCreatePlaylistDialogOpen: Boolean = false,
     val isAddOnlineSourceDialogOpen: Boolean = false,
     val actionSheetTrack: AudioTrack? = null,
@@ -315,6 +323,11 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch {
+            LiveStemController.status.collect { st ->
+                _uiState.update { it.copy(stemStatus = st) }
+            }
+        }
+        viewModelScope.launch {
             // 1. Hydrate last cached Home/Mine/NetEase results immediately (offline-first fallback)
             val saved = persistence.load()
             NeteaseClient.restoreCookies(saved.neteaseCookies)
@@ -499,9 +512,38 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
                 isNowPlayingOpen = false,
                 isQueueSheetOpen = false,
                 isLyricsSettingsSheetOpen = false,
-                isLyricsMatchSheetOpen = false
+                isLyricsMatchSheetOpen = false,
+                isStemMixerSheetOpen = false
             )
         }
+    }
+
+    // ===== Real-time Vocal / Accompaniment Stem Separation (Spectral STFT DSP) =====
+
+    fun setStemMixerSheetOpen(open: Boolean) {
+        _uiState.update { it.copy(isStemMixerSheetOpen = open) }
+    }
+
+    fun setStemSeparationEnabled(enabled: Boolean) {
+        updateStemConfig { current -> current.copy(enabled = enabled) }
+    }
+
+    fun setStemBalance(balance: Float) {
+        val next = StemSeparationConfig.fromBalance(balance = balance, enabled = true)
+        LiveStemController.updateConfig(next)
+        _uiState.update { it.copy(stemConfig = next) }
+    }
+
+    fun applyStemPreset(preset: StemPreset) {
+        val next = StemSeparationConfig.fromPreset(preset)
+        LiveStemController.updateConfig(next)
+        _uiState.update { it.copy(stemConfig = next) }
+    }
+
+    fun updateStemConfig(transform: (StemSeparationConfig) -> StemSeparationConfig) {
+        val next = transform(_uiState.value.stemConfig)
+        LiveStemController.updateConfig(next)
+        _uiState.update { it.copy(stemConfig = next) }
     }
 
     fun setLyricsMode(enabled: Boolean) {
@@ -760,7 +802,9 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
     fun togglePlayPause() = playerEngine.togglePlayPause()
     fun skipNext() = playerEngine.skipNext()
     fun skipPrevious() = playerEngine.skipPrevious()
-    fun seekTo(positionMs: Long) = playerEngine.seekTo(positionMs)
+    fun seekTo(positionMs: Long) {
+        playerEngine.seekTo(positionMs)
+    }
     fun jumpToQueueIndex(index: Int) = playerEngine.jumpToQueueIndex(index)
     fun removeFromQueue(index: Int) = playerEngine.removeFromQueue(index)
 

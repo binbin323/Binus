@@ -79,6 +79,7 @@ import cn.bin.busic.model.LyricsDisplaySettings
 import cn.bin.busic.model.LyricsLoadState
 import cn.bin.busic.model.PlayMode
 import cn.bin.busic.model.SleepTimerState
+import cn.bin.busic.model.StemSeparationConfig
 import cn.bin.busic.model.formatDurationMs
 import cn.bin.busic.playback.PlaybackProgress
 import cn.bin.busic.playback.PlaybackSnapshot
@@ -118,6 +119,7 @@ fun NowPlayingOverlay(
     isLyricsMode: Boolean,
     lyricsState: LyricsLoadState,
     lyricsSettings: LyricsDisplaySettings,
+    stemConfig: StemSeparationConfig,
     lyricOffsetMs: Long,
     manualBoundSongId: Long?,
     isLyricsSettingsSheetOpen: Boolean,
@@ -139,6 +141,7 @@ fun NowPlayingOverlay(
     onToggleFavorite: () -> Unit,
     onAddToPlaylist: (AudioTrack) -> Unit,
     onOpenSleepTimer: () -> Unit,
+    onOpenStemMixer: () -> Unit,
     onSetQueueOpen: (Boolean) -> Unit,
     onJumpQueueIndex: (Int) -> Unit,
     onRemoveQueueIndex: (Int) -> Unit,
@@ -491,23 +494,54 @@ fun NowPlayingOverlay(
                     val coverOnlyAlpha = (1f - p * 2.2f).coerceIn(0f, 1f)
                     val lyricsStageAlpha = ((p - 0.18f) / 0.82f).coerceIn(0f, 1f)
 
-                    // 1. Subtle Source/Format Pill (Cover mode only)
+                    // 1. Subtle Source/Format Pill + Real-time Vocal/Accompaniment Stem Pill (Cover mode only)
                     if (coverOnlyAlpha > 0.01f) {
-                        Box(
+                        Row(
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
                                 .then(nonSharedControlModifier)
-                                .graphicsLayer { alpha = coverOnlyAlpha }
-                                .clip(CircleShape)
-                                .background(pillBgColor)
-                                .padding(horizontal = 12.dp, vertical = 4.dp)
+                                .graphicsLayer { alpha = coverOnlyAlpha },
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "${track.source.shortLabel} · ${track.formatBadge}",
-                                style = MiuixTheme.textStyles.footnote1,
-                                fontWeight = FontWeight.SemiBold,
-                                color = subFgColor
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(pillBgColor)
+                                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = "${track.source.shortLabel} · ${track.formatBadge}",
+                                    style = MiuixTheme.textStyles.footnote1,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = subFgColor
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (stemConfig.enabled) activeAccentColor.copy(alpha = 0.22f) else pillBgColor
+                                    )
+                                    .bouncyClickable(pressedScale = 0.88f, onClick = onOpenStemMixer)
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = BusicIcons.StemMix,
+                                    contentDescription = "实时分轨",
+                                    tint = if (stemConfig.enabled) activeAccentColor else fgColor,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = if (stemConfig.enabled) "分轨 · ${stemConfig.badgeLabel}" else "分轨",
+                                    style = MiuixTheme.textStyles.footnote1,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (stemConfig.enabled) activeAccentColor else subFgColor
+                                )
+                            }
                         }
                     }
 
@@ -527,12 +561,14 @@ fun NowPlayingOverlay(
                                 track = track,
                                 lyricsState = lyricsState,
                                 settings = lyricsSettings,
+                                stemConfig = stemConfig,
                                 lyricOffsetMs = lyricOffsetMs,
                                 isPlaying = playback.isPlaying,
                                 isAmbient = isAmbient,
                                 playbackProgress = playbackProgress,
                                 onSeekTo = onSeekTo,
                                 onCycleSecondaryMode = onCycleLyricSecondaryMode,
+                                onOpenStemMixer = onOpenStemMixer,
                                 onOpenSettingsSheet = { onSetLyricsSettingsSheetOpen(true) },
                                 onOpenMatchSheet = { onSetLyricsMatchSheetOpen(true) },
                                 onReloadLyrics = onReloadLyrics

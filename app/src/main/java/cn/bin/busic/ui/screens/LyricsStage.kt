@@ -93,6 +93,7 @@ import cn.bin.busic.model.LyricWord
 import cn.bin.busic.model.LyricsDisplaySettings
 import cn.bin.busic.model.LyricsLoadState
 import cn.bin.busic.model.ParsedLyrics
+import cn.bin.busic.model.StemSeparationConfig
 import cn.bin.busic.model.formatDurationMs
 import cn.bin.busic.playback.PlaybackProgress
 import cn.bin.busic.ui.icons.BusicIcons
@@ -422,12 +423,14 @@ fun NowPlayingLyricsStage(
     track: AudioTrack,
     lyricsState: LyricsLoadState,
     settings: LyricsDisplaySettings,
+    stemConfig: StemSeparationConfig,
     lyricOffsetMs: Long,
     isPlaying: Boolean,
     isAmbient: Boolean,
     playbackProgress: StateFlow<PlaybackProgress>,
     onSeekTo: (Long) -> Unit,
     onCycleSecondaryMode: (hasTranslation: Boolean, hasRomaji: Boolean) -> Unit,
+    onOpenStemMixer: () -> Unit,
     onOpenSettingsSheet: () -> Unit,
     onOpenMatchSheet: () -> Unit,
     onReloadLyrics: () -> Unit,
@@ -597,6 +600,7 @@ fun NowPlayingLyricsStage(
             sourceLabel = readyLyrics?.sourceType?.label,
             hasSecondary = hasSecondary,
             secondaryMode = settings.secondaryMode,
+            stemConfig = stemConfig,
             offsetMs = lyricOffsetMs,
             primaryTextColor = primaryTextColor,
             secondaryTextColor = secondaryTextColor,
@@ -607,6 +611,7 @@ fun NowPlayingLyricsStage(
                     onCycleSecondaryMode(readyLyrics.hasTranslation, readyLyrics.hasRomaji)
                 }
             },
+            onOpenStemMixer = onOpenStemMixer,
             onOpenSettings = onOpenSettingsSheet,
             onOpenMatch = onOpenMatchSheet
         )
@@ -1273,12 +1278,14 @@ private fun LyricsUtilityToolbar(
     sourceLabel: String?,
     hasSecondary: Boolean,
     secondaryMode: LyricSecondaryMode,
+    stemConfig: StemSeparationConfig,
     offsetMs: Long,
     primaryTextColor: Color,
     secondaryTextColor: Color,
     pillBgColor: Color,
     accentColor: Color,
     onCycleSecondary: () -> Unit,
+    onOpenStemMixer: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenMatch: () -> Unit
 ) {
@@ -1315,6 +1322,32 @@ private fun LyricsUtilityToolbar(
                         color = secondaryTextColor
                     )
                 }
+            }
+
+            // Real-time Vocal/Accompaniment Stem Mixer quick capsule
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(
+                        if (stemConfig.enabled) accentColor.copy(alpha = 0.22f) else pillBgColor
+                    )
+                    .bouncyClickable(pressedScale = 0.88f, onClick = onOpenStemMixer)
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = BusicIcons.StemMix,
+                    contentDescription = "实时分轨",
+                    tint = if (stemConfig.enabled) accentColor else primaryTextColor,
+                    modifier = Modifier.size(13.dp)
+                )
+                Text(
+                    text = stemConfig.badgeLabel,
+                    style = MiuixTheme.textStyles.footnote1,
+                    fontWeight = if (stemConfig.enabled) FontWeight.Bold else FontWeight.Medium,
+                    color = if (stemConfig.enabled) accentColor else primaryTextColor
+                )
             }
 
             if (offsetMs != 0L) {

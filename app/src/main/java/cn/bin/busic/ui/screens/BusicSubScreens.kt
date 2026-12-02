@@ -630,6 +630,7 @@ fun SettingsScreen(
     onSelectSleepTimer: (SleepTimerOption) -> Unit,
     onSelectSortOrder: (TrackSortOrder) -> Unit,
     onSelectNeteaseQuality: (NeteaseQuality) -> Unit,
+    onOpenStemMixer: () -> Unit,
     onClearRecent: () -> Unit,
     onOpenLocalFolders: () -> Unit,
     onOpenNetease: () -> Unit,
@@ -735,6 +736,26 @@ fun SettingsScreen(
                         summary = "调整网易云在线播放音质",
                         backdrop = screenBackdrop,
                         renderInRootScaffold = false
+                    )
+                    ArrowPreference(
+                        title = "人声分轨",
+                        summary = if (state.stemConfig.enabled) {
+                            "已开启 · ${state.stemConfig.badgeLabel}"
+                        } else {
+                            "实时调节人声与伴奏比例"
+                        },
+                        endActions = {
+                            Text(
+                                text = if (state.stemConfig.enabled) state.stemConfig.badgeLabel else "已关闭",
+                                style = MiuixTheme.textStyles.body2,
+                                color = if (state.stemConfig.enabled) {
+                                    MiuixTheme.colorScheme.primary
+                                } else {
+                                    MiuixTheme.colorScheme.onSurfaceVariantActions
+                                }
+                            )
+                        },
+                        onClick = onOpenStemMixer
                     )
                 }
             }

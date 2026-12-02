@@ -222,7 +222,8 @@ fun BusicAppRoot(viewModel: BusicViewModel) {
             state.isNeteaseLoginDialogOpen ||
             state.isQueueSheetOpen ||
             state.isLyricsSettingsSheetOpen ||
-            state.isLyricsMatchSheetOpen
+            state.isLyricsMatchSheetOpen ||
+            state.isStemMixerSheetOpen
         var modalBackdropGrace by remember { mutableStateOf(false) }
         LaunchedEffect(anyModalOpen) {
             if (anyModalOpen) {
@@ -397,6 +398,7 @@ fun BusicAppRoot(viewModel: BusicViewModel) {
                                                 onSelectSleepTimer = viewModel::selectSleepTimer,
                                                 onSelectSortOrder = viewModel::setTrackSortOrder,
                                                 onSelectNeteaseQuality = viewModel::updateNeteaseQuality,
+                                                onOpenStemMixer = { viewModel.setStemMixerSheetOpen(true) },
                                                 onClearRecent = viewModel::clearRecentHistory,
                                                 onOpenLocalFolders = { viewModel.openDetail(DetailPage.LocalFolders) },
                                                 onOpenNetease = { viewModel.openDetail(DetailPage.Netease) },
@@ -555,6 +557,7 @@ fun BusicAppRoot(viewModel: BusicViewModel) {
                                         isLyricsMode = state.isLyricsMode,
                                         lyricsState = state.lyricsState,
                                         lyricsSettings = state.settings.lyricsSettings,
+                                        stemConfig = state.stemConfig,
                                         lyricOffsetMs = state.currentLyricOffsetMs(cur.id),
                                         manualBoundSongId = state.manualLyricBindings[cur.id],
                                         isLyricsSettingsSheetOpen = state.isLyricsSettingsSheetOpen,
@@ -576,6 +579,7 @@ fun BusicAppRoot(viewModel: BusicViewModel) {
                                         onToggleFavorite = { viewModel.toggleFavorite(cur.id) },
                                         onAddToPlaylist = viewModel::openAddToPlaylistDialog,
                                         onOpenSleepTimer = { viewModel.setSleepTimerSheetOpen(true) },
+                                        onOpenStemMixer = { viewModel.setStemMixerSheetOpen(true) },
                                         onSetQueueOpen = viewModel::setQueueSheetOpen,
                                         onJumpQueueIndex = viewModel::jumpToQueueIndex,
                                         onRemoveQueueIndex = viewModel::removeFromQueue,
@@ -608,6 +612,19 @@ fun BusicAppRoot(viewModel: BusicViewModel) {
                     badgeText = state.sleepTimer.badgeText,
                     onSelect = viewModel::selectSleepTimer,
                     onDismiss = { viewModel.setSleepTimerSheetOpen(false) }
+                )
+            }
+
+            var mountedStemMixer by remember { mutableStateOf(false) }
+            if (state.isStemMixerSheetOpen) mountedStemMixer = true
+            if (mountedStemMixer) {
+                StemMixerBottomSheet(
+                    show = state.isStemMixerSheetOpen,
+                    backdrop = modalBackdrop,
+                    config = state.stemConfig,
+                    onDismiss = { viewModel.setStemMixerSheetOpen(false) },
+                    onSetEnabled = viewModel::setStemSeparationEnabled,
+                    onBalanceChange = viewModel::setStemBalance
                 )
             }
 
