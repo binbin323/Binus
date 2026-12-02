@@ -9,12 +9,16 @@ import cn.bin.busic.data.BusicPersistence
 import cn.bin.busic.data.LocalAudioScanner
 import cn.bin.busic.data.OnlineSourceFetcher
 import cn.bin.busic.data.PersistedBusicData
+import cn.bin.busic.data.lyrics.LyricsRepository
 import cn.bin.busic.data.netease.NeteaseClient
 import cn.bin.busic.model.AlbumGroup
 import cn.bin.busic.model.AudioTrack
 import cn.bin.busic.model.BusicBottomTab
 import cn.bin.busic.model.FolderGroup
 import cn.bin.busic.model.LibrarySubTab
+import cn.bin.busic.model.LyricSecondaryMode
+import cn.bin.busic.model.LyricsDisplaySettings
+import cn.bin.busic.model.LyricsLoadState
 import cn.bin.busic.model.NeteaseAccount
 import cn.bin.busic.model.NeteaseAlbumMeta
 import cn.bin.busic.model.NeteasePlaylistMeta
@@ -109,12 +113,22 @@ data class BusicUiState(
     val isNeteaseSearchTab: Boolean = false,
     val searchQuery: String = "",
     val isNowPlayingOpen: Boolean = false,
+    val isLyricsMode: Boolean = false,
     val isQueueSheetOpen: Boolean = false,
+    val isLyricsSettingsSheetOpen: Boolean = false,
+    val isLyricsMatchSheetOpen: Boolean = false,
     val isSleepTimerSheetOpen: Boolean = false,
     val isCreatePlaylistDialogOpen: Boolean = false,
     val isAddOnlineSourceDialogOpen: Boolean = false,
     val actionSheetTrack: AudioTrack? = null,
     val addToPlaylistTrack: AudioTrack? = null,
+    // Lyrics state
+    val lyricsState: LyricsLoadState = LyricsLoadState.Idle,
+    val lyricOffsetsMs: Map<String, Long> = emptyMap(),
+    val manualLyricBindings: Map<String, Long> = emptyMap(),
+    val lyricSearchResults: List<AudioTrack> = emptyList(),
+    val isSearchingLyrics: Boolean = false,
+    val lyricSearchError: String? = null,
     // NetEase Cloud Music state
     val neteaseAccount: NeteaseAccount? = null,
     val neteasePlaylists: List<NeteasePlaylistMeta> = emptyList(),
@@ -235,6 +249,8 @@ data class BusicUiState(
         sortTracks(allTracks, trackSortOrder)
     }
 
+    fun currentLyricOffsetMs(trackId: String): Long = lyricOffsetsMs[trackId] ?: 0L
+
     fun tracksForPlaylist(playlist: UserPlaylist): List<AudioTrack> {
         val map = trackById
         return playlist.trackIds.mapNotNull { map[it] }
@@ -253,6 +269,7 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
     private val scanner = LocalAudioScanner(application)
     private val onlineFetcher = OnlineSourceFetcher()
     private val persistence = BusicPersistence(application)
+    private val lyricsRepository = LyricsRepository(application)
 
     private val _uiState = MutableStateFlow(
         BusicUiState(hasAudioPermission = checkAudioPermission())
@@ -261,8 +278,11 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
 
     private var sleepTimerJob: Job? = null
     private var neteaseSearchJob: Job? = null
+    private var lyricsLoadJob: Job? = null
+    private var lyricSearchJob: Job? = null
     private var persistJob: Job? = null
     private var initializedPersistence = false
+    private var lastLoadedLyricsKey: String? = null
 
     @Volatile
     var hasPlayedSplash: Boolean = false
@@ -277,7 +297,21 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
     init {
         viewModelScope.launch {
             playerEngine.snapshot.collect { snap ->
+                val prevTrackId = _uiState.value.playback.currentTrack?.id
                 _uiState.update { it.copy(playback = snap) }
+                val newTrack = snap.currentTrack
+                if (newTrack != null && newTrack.id != prevTrackId) {
+                    if (_uiState.value.isNowPlayingOpen) {
+                        loadLyricsForTrack(newTrack, forceRefresh = false)
+                    } else {
+                        lastLoadedLyricsKey = null
+                        _uiState.update { it.copy(lyricsState = LyricsLoadState.Idle) }
+                    }
+                } else if (newTrack == null && prevTrackId != null) {
+                    lyricsLoadJob?.cancel()
+                    lastLoadedLyricsKey = null
+                    _uiState.update { it.copy(lyricsState = LyricsLoadState.Idle) }
+                }
             }
         }
         viewModelScope.launch {
@@ -302,7 +336,9 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
                     neteasePublicPicks = saved.neteasePublicPicks,
                     neteasePlaylistTracks = saved.neteasePlaylistTracks,
                     neteaseLibraryTracks = saved.neteaseLibraryTracks,
-                    neteaseTrackCache = saved.neteaseCachedTracks.associateBy { t -> t.id }
+                    neteaseTrackCache = saved.neteaseCachedTracks.associateBy { t -> t.id },
+                    lyricOffsetsMs = saved.lyricOffsetsMs,
+                    manualLyricBindings = saved.manualLyricBindings
                 )
             }
             initializedPersistence = true
@@ -452,13 +488,230 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openNowPlaying() {
-        if (_uiState.value.playback.currentTrack != null) {
-            _uiState.update { it.copy(isNowPlayingOpen = true) }
-        }
+        val currentTrack = _uiState.value.playback.currentTrack ?: return
+        _uiState.update { it.copy(isNowPlayingOpen = true) }
+        loadLyricsForTrack(currentTrack, forceRefresh = false)
     }
 
     fun closeNowPlaying() {
-        _uiState.update { it.copy(isNowPlayingOpen = false, isQueueSheetOpen = false) }
+        _uiState.update {
+            it.copy(
+                isNowPlayingOpen = false,
+                isQueueSheetOpen = false,
+                isLyricsSettingsSheetOpen = false,
+                isLyricsMatchSheetOpen = false
+            )
+        }
+    }
+
+    fun setLyricsMode(enabled: Boolean) {
+        _uiState.update { it.copy(isLyricsMode = enabled) }
+        if (enabled) {
+            _uiState.value.playback.currentTrack?.let { loadLyricsForTrack(it, forceRefresh = false) }
+        }
+    }
+
+    fun toggleLyricsMode() {
+        setLyricsMode(!_uiState.value.isLyricsMode)
+    }
+
+    fun setLyricsSettingsSheetOpen(open: Boolean) {
+        _uiState.update { it.copy(isLyricsSettingsSheetOpen = open) }
+    }
+
+    fun setLyricsMatchSheetOpen(open: Boolean) {
+        if (!open) {
+            lyricSearchJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    isLyricsMatchSheetOpen = false,
+                    isSearchingLyrics = false,
+                    lyricSearchError = null
+                )
+            }
+        } else {
+            _uiState.update {
+                it.copy(
+                    isLyricsMatchSheetOpen = true,
+                    isLyricsSettingsSheetOpen = false,
+                    lyricSearchResults = emptyList(),
+                    lyricSearchError = null
+                )
+            }
+            val current = _uiState.value.playback.currentTrack
+            if (current != null) {
+                val defaultQuery = buildString {
+                    append(current.title)
+                    if (current.artist.isNotBlank() && current.artist != "未知歌手") {
+                        append(' ')
+                        append(current.artist)
+                    }
+                }.trim()
+                if (defaultQuery.isNotEmpty()) {
+                    searchLyricsCandidates(defaultQuery)
+                }
+            }
+        }
+    }
+
+    fun reloadCurrentLyrics() {
+        val current = _uiState.value.playback.currentTrack ?: return
+        val boundId = _uiState.value.manualLyricBindings[current.id]
+        lyricsRepository.clearCacheForTrack(current.id, boundId)
+        lastLoadedLyricsKey = null
+        loadLyricsForTrack(current, forceRefresh = true)
+    }
+
+    fun updateLyricsSettings(transform: (LyricsDisplaySettings) -> LyricsDisplaySettings) {
+        _uiState.update { state ->
+            state.copy(
+                settings = state.settings.copy(
+                    lyricsSettings = transform(state.settings.lyricsSettings)
+                )
+            )
+        }
+        persistNow()
+    }
+
+    fun cycleLyricSecondaryMode(hasTranslation: Boolean, hasRomaji: Boolean) {
+        val available = buildList {
+            add(LyricSecondaryMode.NONE)
+            if (hasTranslation) add(LyricSecondaryMode.TRANSLATION)
+            if (hasRomaji) add(LyricSecondaryMode.ROMAJI)
+            if (hasTranslation && hasRomaji) add(LyricSecondaryMode.BOTH)
+        }
+        if (available.size <= 1) return
+        updateLyricsSettings { current ->
+            val idx = available.indexOf(current.secondaryMode)
+            val next = available[(idx + 1) % available.size]
+            current.copy(secondaryMode = next)
+        }
+    }
+
+    fun adjustCurrentTrackLyricOffset(deltaMs: Long) {
+        val trackId = _uiState.value.playback.currentTrack?.id ?: return
+        _uiState.update { state ->
+            val current = state.lyricOffsetsMs[trackId] ?: 0L
+            val next = (current + deltaMs).coerceIn(-15_000L, 15_000L)
+            val updated = if (next == 0L) state.lyricOffsetsMs - trackId else state.lyricOffsetsMs + (trackId to next)
+            state.copy(lyricOffsetsMs = updated)
+        }
+        persistNow()
+    }
+
+    fun resetCurrentTrackLyricOffset() {
+        val trackId = _uiState.value.playback.currentTrack?.id ?: return
+        _uiState.update { state ->
+            state.copy(lyricOffsetsMs = state.lyricOffsetsMs - trackId)
+        }
+        persistNow()
+    }
+
+    fun searchLyricsCandidates(query: String) {
+        lyricSearchJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    lyricSearchResults = emptyList(),
+                    isSearchingLyrics = false,
+                    lyricSearchError = null
+                )
+            }
+            return
+        }
+        lyricSearchJob = viewModelScope.launch {
+            _uiState.update { it.copy(isSearchingLyrics = true, lyricSearchError = null) }
+            runCatching {
+                executeWithRetry(maxRetries = 1) { NeteaseClient.searchSongs(trimmed, limit = 15) }
+            }.onSuccess { songs ->
+                _uiState.update {
+                    it.copy(
+                        lyricSearchResults = songs,
+                        isSearchingLyrics = false,
+                        lyricSearchError = null
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isSearchingLyrics = false,
+                        lyricSearchError = err.message ?: "搜索歌词失败，请稍后重试"
+                    )
+                }
+            }
+        }
+    }
+
+    fun bindManualLyrics(neteaseSongId: Long) {
+        val current = _uiState.value.playback.currentTrack ?: return
+        if (neteaseSongId <= 0L) return
+        val prevBound = _uiState.value.manualLyricBindings[current.id]
+        lyricsRepository.clearCacheForTrack(current.id, prevBound)
+        _uiState.update { state ->
+            state.copy(
+                manualLyricBindings = state.manualLyricBindings + (current.id to neteaseSongId),
+                isLyricsMatchSheetOpen = false
+            )
+        }
+        lastLoadedLyricsKey = null
+        persistNow()
+        loadLyricsForTrack(current, forceRefresh = true)
+    }
+
+    fun clearManualLyricsBinding() {
+        val current = _uiState.value.playback.currentTrack ?: return
+        val prevBound = _uiState.value.manualLyricBindings[current.id] ?: return
+        lyricsRepository.clearCacheForTrack(current.id, prevBound)
+        _uiState.update { state ->
+            state.copy(manualLyricBindings = state.manualLyricBindings - current.id)
+        }
+        lastLoadedLyricsKey = null
+        persistNow()
+        loadLyricsForTrack(current, forceRefresh = true)
+    }
+
+    private fun loadLyricsForTrack(track: AudioTrack, forceRefresh: Boolean) {
+        val boundId = _uiState.value.manualLyricBindings[track.id]
+        val requestKey = "${track.id}#${boundId ?: 0L}"
+        val existing = _uiState.value.lyricsState
+        if (!forceRefresh && lastLoadedLyricsKey == requestKey &&
+            (existing is LyricsLoadState.Ready || existing is LyricsLoadState.Loading)
+        ) {
+            return
+        }
+
+        lyricsLoadJob?.cancel()
+        lastLoadedLyricsKey = requestKey
+        lyricsLoadJob = viewModelScope.launch {
+            _uiState.update { it.copy(lyricsState = LyricsLoadState.Loading(track.id)) }
+            runCatching {
+                lyricsRepository.loadLyrics(
+                    track = track,
+                    manualBoundSongId = boundId,
+                    forceRefresh = forceRefresh
+                )
+            }.onSuccess { parsed ->
+                if (_uiState.value.playback.currentTrack?.id != track.id) return@onSuccess
+                val nextState = if (parsed != null && (parsed.lines.isNotEmpty() || parsed.isPureMusic)) {
+                    LyricsLoadState.Ready(parsed)
+                } else {
+                    LyricsLoadState.Empty(track.id, "暂未找到这首歌的歌词")
+                }
+                _uiState.update { it.copy(lyricsState = nextState) }
+            }.onFailure { err ->
+                if (_uiState.value.playback.currentTrack?.id != track.id) return@onFailure
+                lastLoadedLyricsKey = null
+                _uiState.update {
+                    it.copy(
+                        lyricsState = LyricsLoadState.Error(
+                            trackId = track.id,
+                            message = err.message ?: "获取歌词失败，请检查网络连接"
+                        )
+                    )
+                }
+            }
+        }
     }
 
     fun setQueueSheetOpen(open: Boolean) {
@@ -1327,7 +1580,9 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
                 neteasePublicPicks = s.neteasePublicPicks.take(30),
                 neteasePlaylistTracks = s.neteasePlaylistTracks,
                 neteaseCachedTracks = persistedNeteaseTracks,
-                neteaseLibraryTracks = s.neteaseLibraryTracks.take(250)
+                neteaseLibraryTracks = s.neteaseLibraryTracks.take(250),
+                lyricOffsetsMs = s.lyricOffsetsMs,
+                manualLyricBindings = s.manualLyricBindings
             )
             persistence.save(snapshot)
         }
@@ -1336,6 +1591,8 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         sleepTimerJob?.cancel()
         neteaseSearchJob?.cancel()
+        lyricsLoadJob?.cancel()
+        lyricSearchJob?.cancel()
         persistJob?.cancel()
         playerEngine.release()
         super.onCleared()

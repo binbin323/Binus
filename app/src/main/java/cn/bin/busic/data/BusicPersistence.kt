@@ -2,6 +2,12 @@ package cn.bin.busic.data
 
 import android.content.Context
 import cn.bin.busic.model.AudioTrack
+import cn.bin.busic.model.LyricAlignment
+import cn.bin.busic.model.LyricBackgroundStyle
+import cn.bin.busic.model.LyricBottomControlStyle
+import cn.bin.busic.model.LyricFontSize
+import cn.bin.busic.model.LyricSecondaryMode
+import cn.bin.busic.model.LyricsDisplaySettings
 import cn.bin.busic.model.NeteaseAccount
 import cn.bin.busic.model.NeteaseAlbumMeta
 import cn.bin.busic.model.NeteasePlaylistMeta
@@ -37,7 +43,9 @@ data class PersistedBusicData(
     val neteasePublicPicks: List<AudioTrack> = emptyList(),
     val neteasePlaylistTracks: Map<Long, List<AudioTrack>> = emptyMap(),
     val neteaseCachedTracks: List<AudioTrack> = emptyList(),
-    val neteaseLibraryTracks: List<AudioTrack> = emptyList()
+    val neteaseLibraryTracks: List<AudioTrack> = emptyList(),
+    val lyricOffsetsMs: Map<String, Long> = emptyMap(),
+    val manualLyricBindings: Map<String, Long> = emptyMap()
 )
 
 class BusicPersistence(context: Context) {
@@ -136,10 +144,47 @@ class BusicPersistence(context: Context) {
                         ?: NeteaseQuality.EXHIGH.name
                 )
             }.getOrDefault(NeteaseQuality.EXHIGH)
+            val lyricsObj = settingsObj?.optJSONObject("lyrics")
+            val lyricsSettings = LyricsDisplaySettings(
+                backgroundStyle = runCatching {
+                    LyricBackgroundStyle.valueOf(
+                        lyricsObj?.optString("backgroundStyle", LyricBackgroundStyle.AMBIENT.name)
+                            ?: LyricBackgroundStyle.AMBIENT.name
+                    )
+                }.getOrDefault(LyricBackgroundStyle.AMBIENT),
+                alignment = runCatching {
+                    LyricAlignment.valueOf(
+                        lyricsObj?.optString("alignment", LyricAlignment.LEFT.name)
+                            ?: LyricAlignment.LEFT.name
+                    )
+                }.getOrDefault(LyricAlignment.LEFT),
+                fontSize = runCatching {
+                    LyricFontSize.valueOf(
+                        lyricsObj?.optString("fontSize", LyricFontSize.STANDARD.name)
+                            ?: LyricFontSize.STANDARD.name
+                    )
+                }.getOrDefault(LyricFontSize.STANDARD),
+                secondaryMode = runCatching {
+                    LyricSecondaryMode.valueOf(
+                        lyricsObj?.optString("secondaryMode", LyricSecondaryMode.TRANSLATION.name)
+                            ?: LyricSecondaryMode.TRANSLATION.name
+                    )
+                }.getOrDefault(LyricSecondaryMode.TRANSLATION),
+                bottomControlStyle = runCatching {
+                    LyricBottomControlStyle.valueOf(
+                        lyricsObj?.optString("bottomControlStyle", LyricBottomControlStyle.FULL.name)
+                            ?: LyricBottomControlStyle.FULL.name
+                    )
+                }.getOrDefault(LyricBottomControlStyle.FULL),
+                enableWordKaraoke = lyricsObj?.optBoolean("enableWordKaraoke", true) ?: true,
+                enableDepthBlur = lyricsObj?.optBoolean("enableDepthBlur", true) ?: true,
+                showCoverPreviewLyric = lyricsObj?.optBoolean("showCoverPreviewLyric", true) ?: true
+            )
             val settings = PlaybackSettings(
                 pauseOnNoisy = settingsObj?.optBoolean("pauseOnNoisy", true) ?: true,
                 handleAudioFocus = settingsObj?.optBoolean("handleAudioFocus", true) ?: true,
-                neteaseQuality = neteaseQuality
+                neteaseQuality = neteaseQuality,
+                lyricsSettings = lyricsSettings
             )
 
             val neteaseCookies = buildMap {
@@ -210,6 +255,28 @@ class BusicPersistence(context: Context) {
             }
             val neteaseCachedTracks = parseNeteaseTracksArray(root.optJSONArray("neteaseCachedTracks"))
             val neteaseLibraryTracks = parseNeteaseTracksArray(root.optJSONArray("neteaseLibraryTracks"))
+            val lyricOffsetsMs = buildMap {
+                val obj = root.optJSONObject("lyricOffsetsMs")
+                if (obj != null) {
+                    val keys = obj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val v = obj.optLong(k, 0L)
+                        if (k.isNotEmpty() && v != 0L) put(k, v)
+                    }
+                }
+            }
+            val manualLyricBindings = buildMap {
+                val obj = root.optJSONObject("manualLyricBindings")
+                if (obj != null) {
+                    val keys = obj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val v = obj.optLong(k, 0L)
+                        if (k.isNotEmpty() && v > 0L) put(k, v)
+                    }
+                }
+            }
 
             PersistedBusicData(
                 favoriteTrackIds = favorites,
@@ -230,7 +297,9 @@ class BusicPersistence(context: Context) {
                 neteasePublicPicks = neteasePublicPicks,
                 neteasePlaylistTracks = neteasePlaylistTracks,
                 neteaseCachedTracks = neteaseCachedTracks,
-                neteaseLibraryTracks = neteaseLibraryTracks
+                neteaseLibraryTracks = neteaseLibraryTracks,
+                lyricOffsetsMs = lyricOffsetsMs,
+                manualLyricBindings = manualLyricBindings
             )
         }.getOrDefault(PersistedBusicData())
     }
@@ -305,6 +374,20 @@ class BusicPersistence(context: Context) {
                         put("pauseOnNoisy", data.settings.pauseOnNoisy)
                         put("handleAudioFocus", data.settings.handleAudioFocus)
                         put("neteaseQuality", data.settings.neteaseQuality.name)
+                        put(
+                            "lyrics",
+                            JSONObject().apply {
+                                val ls = data.settings.lyricsSettings
+                                put("backgroundStyle", ls.backgroundStyle.name)
+                                put("alignment", ls.alignment.name)
+                                put("fontSize", ls.fontSize.name)
+                                put("secondaryMode", ls.secondaryMode.name)
+                                put("bottomControlStyle", ls.bottomControlStyle.name)
+                                put("enableWordKaraoke", ls.enableWordKaraoke)
+                                put("enableDepthBlur", ls.enableDepthBlur)
+                                put("showCoverPreviewLyric", ls.showCoverPreviewLyric)
+                            }
+                        )
                     }
                 )
                 put("lastTrackId", data.lastTrackId.orEmpty())
@@ -359,6 +442,24 @@ class BusicPersistence(context: Context) {
                 )
                 put("neteaseCachedTracks", serializeNeteaseTracksArray(data.neteaseCachedTracks.take(150)))
                 put("neteaseLibraryTracks", serializeNeteaseTracksArray(data.neteaseLibraryTracks.take(250)))
+                put(
+                    "lyricOffsetsMs",
+                    JSONObject().apply {
+                        data.lyricOffsetsMs.entries
+                            .filter { it.value != 0L }
+                            .take(200)
+                            .forEach { (k, v) -> put(k, v) }
+                    }
+                )
+                put(
+                    "manualLyricBindings",
+                    JSONObject().apply {
+                        data.manualLyricBindings.entries
+                            .filter { it.value > 0L }
+                            .take(200)
+                            .forEach { (k, v) -> put(k, v) }
+                    }
+                )
             }
 
             val tmpFile = File(stateFile.parentFile, "${stateFile.name}.tmp")

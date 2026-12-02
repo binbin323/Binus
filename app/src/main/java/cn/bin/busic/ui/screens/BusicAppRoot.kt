@@ -220,7 +220,9 @@ fun BusicAppRoot(viewModel: BusicViewModel) {
             state.addToPlaylistTrack != null ||
             state.isAddOnlineSourceDialogOpen ||
             state.isNeteaseLoginDialogOpen ||
-            state.isQueueSheetOpen
+            state.isQueueSheetOpen ||
+            state.isLyricsSettingsSheetOpen ||
+            state.isLyricsMatchSheetOpen
         var modalBackdropGrace by remember { mutableStateOf(false) }
         LaunchedEffect(anyModalOpen) {
             if (anyModalOpen) {
@@ -550,11 +552,22 @@ fun BusicAppRoot(viewModel: BusicViewModel) {
                                         isFavorite = state.isFavorite(cur.id),
                                         sleepTimer = state.sleepTimer,
                                         isQueueOpen = state.isQueueSheetOpen,
+                                        isLyricsMode = state.isLyricsMode,
+                                        lyricsState = state.lyricsState,
+                                        lyricsSettings = state.settings.lyricsSettings,
+                                        lyricOffsetMs = state.currentLyricOffsetMs(cur.id),
+                                        manualBoundSongId = state.manualLyricBindings[cur.id],
+                                        isLyricsSettingsSheetOpen = state.isLyricsSettingsSheetOpen,
+                                        isLyricsMatchSheetOpen = state.isLyricsMatchSheetOpen,
+                                        lyricSearchResults = state.lyricSearchResults,
+                                        isSearchingLyrics = state.isSearchingLyrics,
+                                        lyricSearchError = state.lyricSearchError,
                                         modalBackdrop = modalBackdrop,
                                         expandProgressProvider = expandProgressProvider,
                                         sharedTransitionScope = this@SharedTransitionLayout,
                                         animatedVisibilityScope = this@AnimatedContent,
                                         onClose = viewModel::closeNowPlaying,
+                                        onSetLyricsMode = viewModel::setLyricsMode,
                                         onTogglePlay = viewModel::togglePlayPause,
                                         onSkipPrevious = viewModel::skipPrevious,
                                         onSkipNext = viewModel::skipNext,
@@ -565,7 +578,17 @@ fun BusicAppRoot(viewModel: BusicViewModel) {
                                         onOpenSleepTimer = { viewModel.setSleepTimerSheetOpen(true) },
                                         onSetQueueOpen = viewModel::setQueueSheetOpen,
                                         onJumpQueueIndex = viewModel::jumpToQueueIndex,
-                                        onRemoveQueueIndex = viewModel::removeFromQueue
+                                        onRemoveQueueIndex = viewModel::removeFromQueue,
+                                        onCycleLyricSecondaryMode = viewModel::cycleLyricSecondaryMode,
+                                        onSetLyricsSettingsSheetOpen = viewModel::setLyricsSettingsSheetOpen,
+                                        onSetLyricsMatchSheetOpen = viewModel::setLyricsMatchSheetOpen,
+                                        onAdjustLyricOffset = viewModel::adjustCurrentTrackLyricOffset,
+                                        onResetLyricOffset = viewModel::resetCurrentTrackLyricOffset,
+                                        onUpdateLyricsSettings = viewModel::updateLyricsSettings,
+                                        onSearchLyricsCandidates = viewModel::searchLyricsCandidates,
+                                        onBindManualLyrics = viewModel::bindManualLyrics,
+                                        onClearManualLyricsBinding = viewModel::clearManualLyricsBinding,
+                                        onReloadLyrics = viewModel::reloadCurrentLyrics
                                     )
                                 }
                             }

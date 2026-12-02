@@ -782,7 +782,8 @@ fun SharedPlayerArtwork(
     animatedVisibilityScope: AnimatedVisibilityScope,
     modifier: Modifier = Modifier,
     restingShadowElevation: Dp = 0.dp,
-    placeholderIconSize: Dp = 20.dp
+    placeholderIconSize: Dp = 20.dp,
+    fullCornerDp: Dp = 28.dp
 ) {
     val animatedShadowState = animateDpAsState(
         targetValue = if (sharedTransitionScope.isTransitionActive) 0.dp else restingShadowElevation,
@@ -812,13 +813,13 @@ fun SharedPlayerArtwork(
                 // Shadow & corner morph deferred to GPU RenderNode layers (zero per-frame recomposition)
                 .graphicsLayer {
                     val sh = animatedShadowState.value.coerceAtLeast(0.dp)
-                    val morphShape = PlayerArtworkMorphShape(expandProgressProvider())
+                    val morphShape = PlayerArtworkMorphShape(expandProgressProvider(), fullCornerDp)
                     shadowElevation = sh.toPx()
                     shape = morphShape
                     clip = false
                 }
                 .graphicsLayer {
-                    shape = PlayerArtworkMorphShape(expandProgressProvider())
+                    shape = PlayerArtworkMorphShape(expandProgressProvider(), fullCornerDp)
                     clip = true
                 }
         ) {
@@ -934,6 +935,8 @@ fun SharedPlayerPlayButton(
     enableSharedElement: Boolean = true,
     restingShadowElevation: Dp = 0.dp,
     pressedScale: Float = 0.80f,
+    containerColor: Color = MiuixTheme.colorScheme.primary,
+    contentColor: Color = MiuixTheme.colorScheme.onPrimary,
     modifier: Modifier = Modifier
 ) {
     val animatedShadowState = animateDpAsState(
@@ -975,7 +978,7 @@ fun SharedPlayerPlayButton(
                     clip = false
                 }
                 .clip(CircleShape)
-                .background(MiuixTheme.colorScheme.primary),
+                .background(containerColor),
             contentAlignment = Alignment.Center
         ) {
             AnimatedContent(
@@ -989,7 +992,7 @@ fun SharedPlayerPlayButton(
                 Icon(
                     imageVector = if (playingNow) BusicIcons.Pause else BusicIcons.Play,
                     contentDescription = if (playingNow) "暂停" else "播放",
-                    tint = MiuixTheme.colorScheme.onPrimary,
+                    tint = contentColor,
                     modifier = Modifier.size(iconSize)
                 )
             }

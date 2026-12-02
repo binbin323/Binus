@@ -146,11 +146,12 @@ data class PlayerSurfaceMorphShape(
 
 /**
  * Continuous local-coordinate morphing Shape for the shared album artwork: smoothly morphs from a
- * perfect circle (`expandProgress = 0f`) to a 28.dp rounded cover (`expandProgress = 1f`) regardless
- * of screen width or play/pause size inset, eliminating any corner snap at transition end.
+ * perfect circle (`expandProgress = 0f`) to a target rounded cover (`expandProgress = 1f`,
+ * default 28.dp in Cover Mode or 12.dp in Lyrics Mini-Header) regardless of screen width or inset.
  */
 data class PlayerArtworkMorphShape(
-    val expandProgress: Float
+    val expandProgress: Float,
+    val fullCornerDp: Dp = 28.dp
 ) : Shape {
     override fun createOutline(
         size: Size,
@@ -159,7 +160,7 @@ data class PlayerArtworkMorphShape(
     ): Outline {
         val t = expandProgress.coerceIn(0f, 1f)
         val circleRadiusPx = (size.minDimension / 2f).coerceAtLeast(0f)
-        val fullCornerPx = with(density) { 28.dp.toPx() }.coerceAtMost(circleRadiusPx)
+        val fullCornerPx = with(density) { fullCornerDp.toPx() }.coerceAtMost(circleRadiusPx)
         val radiusPx = (circleRadiusPx + (fullCornerPx - circleRadiusPx) * t)
             .coerceIn(0f, circleRadiusPx)
         return Outline.Rounded(

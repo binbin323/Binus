@@ -176,7 +176,8 @@ data class UserPlaylist(
 data class PlaybackSettings(
     val pauseOnNoisy: Boolean = true,
     val handleAudioFocus: Boolean = true,
-    val neteaseQuality: NeteaseQuality = NeteaseQuality.EXHIGH
+    val neteaseQuality: NeteaseQuality = NeteaseQuality.EXHIGH,
+    val lyricsSettings: LyricsDisplaySettings = LyricsDisplaySettings()
 )
 
 @Immutable

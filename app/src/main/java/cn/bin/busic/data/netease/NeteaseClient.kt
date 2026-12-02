@@ -49,6 +49,20 @@ data class NeteaseSongUrlResult(
     val errorMessage: String? = null
 )
 
+data class NeteaseLyricRawResult(
+    val songId: Long,
+    val lrc: String = "",
+    val tlyric: String = "",
+    val romalrc: String = "",
+    val yrc: String = "",
+    val ytlrc: String = "",
+    val yromalrc: String = "",
+    val isPureMusic: Boolean = false
+) {
+    val hasAnyLyric: Boolean
+        get() = yrc.isNotBlank() || lrc.isNotBlank()
+}
+
 /**
  * NetEase Cloud Music client faithfully ported from SPlayer-Next's PC NetEase protocol
  * (`electron/main/apis/netease/`):
@@ -476,6 +490,64 @@ object NeteaseClient {
             val songs = res.body.optJSONObject("result")?.optJSONArray("songs")
             parseSongsArray(songs, folderName = "网易云搜索", sourceId = "ncm_search")
         }
+
+    // ===== Lyrics (YRC word-by-word + LRC + Translation + Romaji via /api/song/lyric/new) =====
+
+    suspend fun fetchLyric(songId: Long): NeteaseLyricRawResult = withContext(Dispatchers.IO) {
+        ensureAnonymousSession()
+
+        val newData = JSONObject()
+            .put("id", songId)
+            .put("cp", false)
+            .put("tv", 0)
+            .put("lv", 0)
+            .put("rv", 0)
+            .put("kv", 0)
+            .put("yv", 0)
+            .put("ytv", 0)
+            .put("yrv", 0)
+
+        val primary = runCatching {
+            val res = sendRequest("/api/song/lyric/new", newData, CryptoMode.EAPI)
+            ensureOk(res.body)
+            parseLyricResponse(songId, res.body)
+        }.getOrNull()
+
+        if (primary != null && (primary.hasAnyLyric || primary.isPureMusic)) {
+            return@withContext primary
+        }
+
+        val fallbackData = JSONObject()
+            .put("id", songId)
+            .put("lv", -1)
+            .put("kv", -1)
+            .put("tv", -1)
+            .put("rv", -1)
+        val fallbackRes = sendRequest("/api/song/lyric", fallbackData, CryptoMode.WEAPI)
+        ensureOk(fallbackRes.body)
+        parseLyricResponse(songId, fallbackRes.body)
+    }
+
+    private fun parseLyricResponse(songId: Long, body: JSONObject): NeteaseLyricRawResult {
+        val lrc = body.optJSONObject("lrc")?.optString("lyric").orEmpty()
+        val tlyric = body.optJSONObject("tlyric")?.optString("lyric").orEmpty()
+        val romalrc = body.optJSONObject("romalrc")?.optString("lyric").orEmpty()
+        val yrc = body.optJSONObject("yrc")?.optString("lyric").orEmpty()
+        val ytlrc = body.optJSONObject("ytlrc")?.optString("lyric").orEmpty()
+        val yromalrc = body.optJSONObject("yromalrc")?.optString("lyric").orEmpty()
+        val pureMusic = body.optBoolean("pureMusic", false) ||
+            body.optBoolean("nolyric", false)
+        return NeteaseLyricRawResult(
+            songId = songId,
+            lrc = lrc,
+            tlyric = tlyric,
+            romalrc = romalrc,
+            yrc = yrc,
+            ytlrc = ytlrc,
+            yromalrc = yromalrc,
+            isPureMusic = pureMusic
+        )
+    }
 
     // ===== Home & Library Discovery (SPlayer-Next personalized / recommend_resource / album_new / album) =====
 

@@ -242,6 +242,118 @@ object BusicIcons {
         }
     }
 
+    val Lyrics: ImageVector by lazy {
+        icon("Lyrics") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(4.5f, 6.2f)
+                horizontalLineTo(19.5f)
+                moveTo(4.5f, 11.2f)
+                horizontalLineTo(15.5f)
+                moveTo(4.5f, 16.2f)
+                horizontalLineTo(11.5f)
+                moveTo(16.5f, 18.5f)
+                verticalLineTo(12.2f)
+                lineTo(20f, 11.2f)
+                moveTo(15.1f, 18.5f)
+                curveTo(15.1f, 19.3f, 15.7f, 19.9f, 16.5f, 19.9f)
+                curveTo(17.3f, 19.9f, 17.9f, 19.3f, 17.9f, 18.5f)
+                curveTo(17.9f, 17.7f, 17.3f, 17.1f, 16.5f, 17.1f)
+                curveTo(15.7f, 17.1f, 15.1f, 17.7f, 15.1f, 18.5f)
+                close()
+            }
+        }
+    }
+
+    val Translate: ImageVector by lazy {
+        icon("Translate") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.85f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(4.5f, 6.5f)
+                horizontalLineTo(13.5f)
+                moveTo(9f, 4.2f)
+                verticalLineTo(6.5f)
+                moveTo(11.8f, 6.5f)
+                curveTo(11.1f, 10.2f, 8.8f, 13.1f, 5.2f, 15f)
+                moveTo(6.8f, 9.5f)
+                curveTo(8.1f, 11.5f, 9.9f, 13.3f, 12.2f, 14.5f)
+                moveTo(13.5f, 19.5f)
+                lineTo(16.8f, 11.2f)
+                lineTo(20.1f, 19.5f)
+                moveTo(14.7f, 16.8f)
+                horizontalLineTo(18.9f)
+            }
+        }
+    }
+
+    val Copy: ImageVector by lazy {
+        icon("Copy") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.85f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(9.5f, 9.5f)
+                horizontalLineTo(18.5f)
+                curveTo(19.3f, 9.5f, 20f, 10.2f, 20f, 11f)
+                verticalLineTo(18.5f)
+                curveTo(20f, 19.3f, 19.3f, 20f, 18.5f, 20f)
+                horizontalLineTo(9.5f)
+                curveTo(8.7f, 20f, 8f, 19.3f, 8f, 18.5f)
+                verticalLineTo(11f)
+                curveTo(8f, 10.2f, 8.7f, 9.5f, 9.5f, 9.5f)
+                close()
+                moveTo(16f, 9.5f)
+                verticalLineTo(5.8f)
+                curveTo(16f, 5f, 15.3f, 4.3f, 14.5f, 4.3f)
+                horizontalLineTo(5.8f)
+                curveTo(5f, 4.3f, 4.3f, 5f, 4.3f, 5.8f)
+                verticalLineTo(14.5f)
+                curveTo(4.3f, 15.3f, 5f, 16f, 5.8f, 16f)
+                horizontalLineTo(8f)
+            }
+        }
+    }
+
+    val Tune: ImageVector by lazy {
+        icon("Tune") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(4.5f, 7f)
+                horizontalLineTo(9.5f)
+                moveTo(13.5f, 7f)
+                horizontalLineTo(19.5f)
+                moveTo(11.5f, 5f)
+                verticalLineTo(9f)
+                moveTo(4.5f, 12f)
+                horizontalLineTo(14.5f)
+                moveTo(18.5f, 12f)
+                horizontalLineTo(19.5f)
+                moveTo(16.5f, 10f)
+                verticalLineTo(14f)
+                moveTo(4.5f, 17f)
+                horizontalLineTo(7.5f)
+                moveTo(11.5f, 17f)
+                horizontalLineTo(19.5f)
+                moveTo(9.5f, 15f)
+                verticalLineTo(19f)
+            }
+        }
+    }
+
     private fun icon(
         name: String,
         block: ImageVector.Builder.() -> Unit
