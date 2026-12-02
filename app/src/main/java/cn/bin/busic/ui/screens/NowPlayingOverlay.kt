@@ -515,6 +515,9 @@ fun NowPlayingOverlay(
                                 playbackProgress = playbackProgress,
                                 lyricOffsetMs = lyricOffsetMs,
                                 textColor = subFgColor,
+                                activeTextColor = fgColor,
+                                isPlaying = playback.isPlaying,
+                                enableWordKaraoke = lyricsSettings.enableWordKaraoke,
                                 onOpenLyrics = {
                                     onSetLyricsMode(true)
                                     if (lyricsState is LyricsLoadState.Empty) {

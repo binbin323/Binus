@@ -19,12 +19,160 @@ import java.io.File
 import java.security.MessageDigest
 import kotlin.math.abs
 
+/**
+ * Pure-JVM testable local sidecar lyric resolver supporting rich word-by-word formats
+ * (`.ttml`, `.yrc`, `.lys`, `.qrc`, `.krc`, `.eslrc`, `.lrc`) plus companion translation/romaji files.
+ */
+internal object LocalSidecarLyricsResolver {
+
+    // Priority order: word-by-word formats take precedence over standard `.lrc`
+    val PRIMARY_EXTENSIONS = listOf("ttml", "yrc", "lys", "qrc", "krc", "eslrc", "elrc", "lrc")
+
+    val TRANSLATION_SUFFIXES = listOf(".ytlrc", ".tlyric", ".tr.lrc", ".trans.lrc", ".zh.lrc")
+    val ROMAJI_SUFFIXES = listOf(".yromalrc", ".romalrc", ".roma.lrc")
+
+    private val ALL_RELEVANT_SUFFIXES: List<String> =
+        PRIMARY_EXTENSIONS.map { ".$it" } + TRANSLATION_SUFFIXES + ROMAJI_SUFFIXES
+
+    fun computeSidecarSignature(audioFile: File): String {
+        val parent = audioFile.parentFile ?: return ""
+        if (!parent.exists() || !parent.isDirectory) return ""
+        val baseName = audioFile.nameWithoutExtension
+        val prefix = "$baseName."
+        val files = parent.listFiles() ?: return ""
+        return files
+            .asSequence()
+            .filter { f ->
+                f.isFile &&
+                    f.name.startsWith(prefix, ignoreCase = true) &&
+                    ALL_RELEVANT_SUFFIXES.any { suffix ->
+                        f.name.equals("$baseName$suffix", ignoreCase = true)
+                    }
+            }
+            .sortedBy { it.name.lowercase() }
+            .joinToString("|") { "${it.name.lowercase()}:${it.lastModified()}:${it.length()}" }
+    }
+
+    fun resolveForAudioFile(trackId: String, audioFile: File): ParsedLyrics? {
+        val parent = audioFile.parentFile ?: return null
+        if (!parent.exists() || !parent.isDirectory) return null
+        val files = parent.listFiles()?.filter { it.isFile }.orEmpty()
+        if (files.isEmpty()) return null
+
+        val baseName = audioFile.nameWithoutExtension
+
+        // Find primary lyric candidates in format priority order, always preferring true word-by-word timing
+        val primaryCandidates = PRIMARY_EXTENSIONS.mapNotNull { ext ->
+            val expectedName = "$baseName.$ext"
+            files.firstOrNull { it.name.equals(expectedName, ignoreCase = true) }
+        }
+        if (primaryCandidates.isEmpty()) return null
+
+        val parsedCandidates = ArrayList<Pair<File, ParsedLyrics>>(primaryCandidates.size)
+        var chosenFile: File? = null
+        var chosenParsed: ParsedLyrics? = null
+        for (candidate in primaryCandidates) {
+            val bytes = runCatching { candidate.readBytes() }.getOrNull() ?: continue
+            val result = LyricsParser.parseLocalLyricsBytes(
+                trackId = trackId,
+                bytes = bytes,
+                fileExtension = candidate.extension,
+                sourceType = LyricSourceType.LOCAL_SIDECAR
+            )
+            if (result.lines.isNotEmpty() || result.isPureMusic) {
+                parsedCandidates += candidate to result
+                if (result.hasWordTiming) {
+                    chosenFile = candidate
+                    chosenParsed = result
+                    break
+                }
+                if (chosenParsed == null) {
+                    chosenFile = candidate
+                    chosenParsed = result
+                }
+            }
+        }
+        val baseParsed = chosenParsed ?: return null
+        if (baseParsed.isPureMusic) return baseParsed
+
+        var enriched = baseParsed
+
+        // 1. Merge explicit companion translation / romaji files (e.g. `song.ytlrc`, `song.tr.lrc`, `song.yromalrc`)
+        if (!enriched.hasTranslation || !enriched.hasRomaji) {
+            val transText = if (!enriched.hasTranslation) {
+                findCompanionText(files, baseName, TRANSLATION_SUFFIXES)
+            } else {
+                ""
+            }
+            val romaText = if (!enriched.hasRomaji) {
+                findCompanionText(files, baseName, ROMAJI_SUFFIXES)
+            } else {
+                ""
+            }
+            if (transText.isNotBlank() || romaText.isNotBlank()) {
+                enriched = LyricsParser.mergeExternalSecondaryTracks(
+                    base = enriched,
+                    transText = transText,
+                    romaText = romaText,
+                    toleranceMs = 450L
+                )
+            }
+        }
+
+        // 2. If primary file still lacks translation/romaji, borrow secondary tracks from other
+        // same-name lyric files in the same folder (e.g. a companion bilingual `.lrc` or `.ttml`).
+        if (!enriched.hasTranslation || !enriched.hasRomaji) {
+            val cachedByPath = parsedCandidates.associate { it.first.absolutePath to it.second }
+            for (other in primaryCandidates) {
+                if (other.absolutePath == chosenFile?.absolutePath) continue
+                if (enriched.hasTranslation && enriched.hasRomaji) break
+                val otherParsed = cachedByPath[other.absolutePath] ?: run {
+                    val otherBytes = runCatching { other.readBytes() }.getOrNull() ?: return@run null
+                    LyricsParser.parseLocalLyricsBytes(
+                        trackId = trackId,
+                        bytes = otherBytes,
+                        fileExtension = other.extension,
+                        sourceType = LyricSourceType.LOCAL_SIDECAR
+                    )
+                } ?: continue
+                if (otherParsed.hasTranslation || otherParsed.hasRomaji) {
+                    enriched = LyricsParser.mergeExternalSecondaryLines(
+                        base = enriched,
+                        companion = otherParsed,
+                        toleranceMs = 450L
+                    )
+                }
+            }
+        }
+
+        return enriched
+    }
+
+    private fun findCompanionText(files: List<File>, baseName: String, suffixes: List<String>): String {
+        for (suffix in suffixes) {
+            val targetName = "$baseName$suffix"
+            val match = files.firstOrNull { it.name.equals(targetName, ignoreCase = true) } ?: continue
+            val bytes = runCatching { match.readBytes() }.getOrNull() ?: continue
+            val text = LyricsParser.decodeSmartCharset(bytes)
+            if (text.isNotBlank()) return text
+        }
+        return ""
+    }
+}
+
 class LyricsRepository(context: Context) {
+
+    companion object {
+        private const val CACHE_VERSION = 3
+        private const val MIN_MATCH_SCORE_FALLBACK = 45
+        private const val MIN_MATCH_SCORE_WORD_UPGRADE = 70
+        private const val MAX_WORD_CANDIDATE_PROBES = 3
+    }
 
     private val cacheDir = File(context.cacheDir, "lyrics_cache").apply {
         if (!exists()) mkdirs()
     }
-    private val memoryCache = LruCache<String, ParsedLyrics>(64)
+    private val memoryCache = LruCache<String, Pair<String, ParsedLyrics>>(64)
 
     suspend fun loadLyrics(
         track: AudioTrack,
@@ -32,11 +180,18 @@ class LyricsRepository(context: Context) {
         forceRefresh: Boolean = false
     ): ParsedLyrics? = withContext(Dispatchers.IO) {
         val cacheKey = buildCacheKey(track.id, manualBoundSongId)
+        val localSidecarSig = if (track.source == TrackSource.LOCAL && (manualBoundSongId == null || manualBoundSongId <= 0L)) {
+            resolveAudioFile(track)?.let { LocalSidecarLyricsResolver.computeSidecarSignature(it) }.orEmpty()
+        } else {
+            ""
+        }
 
         if (!forceRefresh) {
-            memoryCache.get(cacheKey)?.let { return@withContext it }
-            readFromDiskCache(cacheKey)?.let { cached ->
-                memoryCache.put(cacheKey, cached)
+            memoryCache.get(cacheKey)?.let { (cachedSig, cachedLyrics) ->
+                if (cachedSig == localSidecarSig) return@withContext cachedLyrics
+            }
+            readFromDiskCache(cacheKey, expectedLocalSig = localSidecarSig)?.let { cached ->
+                memoryCache.put(cacheKey, localSidecarSig to cached)
                 return@withContext cached
             }
         }
@@ -52,7 +207,7 @@ class LyricsRepository(context: Context) {
                 isMatched = track.neteaseSongId != manualBoundSongId
             )
             if (parsed.lines.isNotEmpty() || parsed.isPureMusic) {
-                saveToCache(cacheKey, parsed)
+                saveToCache(cacheKey, localSidecarSig, parsed)
                 return@withContext parsed
             }
             return@withContext null
@@ -72,9 +227,7 @@ class LyricsRepository(context: Context) {
             }
 
             TrackSource.LOCAL -> {
-                resolveLocalSidecar(track)
-                    ?: resolveLocalEmbedded(track)
-                    ?: matchFromNetease(track)
+                resolveLocalTrackLyrics(track)
             }
 
             TrackSource.ONLINE -> {
@@ -83,7 +236,7 @@ class LyricsRepository(context: Context) {
         }
 
         if (resolved != null && (resolved.lines.isNotEmpty() || resolved.isPureMusic)) {
-            saveToCache(cacheKey, resolved)
+            saveToCache(cacheKey, localSidecarSig, resolved)
         }
         resolved
     }
@@ -94,46 +247,77 @@ class LyricsRepository(context: Context) {
         runCatching { diskFileForKey(key).delete() }
     }
 
-    private fun resolveLocalSidecar(track: AudioTrack): ParsedLyrics? {
+    private fun resolveAudioFile(track: AudioTrack): File? {
         if (!track.uri.startsWith("file://")) return null
         val path = Uri.parse(track.uri).path ?: return null
-        val audioFile = File(path)
-        val parent = audioFile.parentFile ?: return null
-        if (!parent.exists() || !parent.isDirectory) return null
+        return File(path)
+    }
 
-        val baseName = audioFile.nameWithoutExtension
-        val direct = File(parent, "$baseName.lrc")
-        val targetFile = if (direct.exists() && direct.isFile) {
-            direct
-        } else {
-            parent.listFiles()?.firstOrNull { candidate ->
-                candidate.isFile &&
-                    candidate.extension.equals("lrc", ignoreCase = true) &&
-                    candidate.nameWithoutExtension.equals(baseName, ignoreCase = true)
-            }
-        } ?: return null
-
-        val bytes = runCatching { targetFile.readBytes() }.getOrNull() ?: return null
-        return LyricsParser.parseLocalLrcBytes(
-            trackId = track.id,
-            bytes = bytes,
-            sourceType = LyricSourceType.LOCAL_SIDECAR
-        ).takeIf { it.lines.isNotEmpty() || it.isPureMusic }
+    private fun resolveLocalSidecar(track: AudioTrack): ParsedLyrics? {
+        val audioFile = resolveAudioFile(track) ?: return null
+        return LocalSidecarLyricsResolver.resolveForAudioFile(track.id, audioFile)
     }
 
     private fun resolveLocalEmbedded(track: AudioTrack): ParsedLyrics? {
-        if (!track.uri.startsWith("file://")) return null
-        val path = Uri.parse(track.uri).path ?: return null
-        val file = File(path)
+        val file = resolveAudioFile(track) ?: return null
         val rawText = EmbeddedLyricsReader.readFromFile(file) ?: return null
-        return LyricsParser.parseLocalLrc(
+        return LyricsParser.parseLocalLyrics(
             trackId = track.id,
             rawText = rawText,
+            formatHint = LyricFormatHint.AUTO,
             sourceType = LyricSourceType.LOCAL_EMBEDDED
         ).takeIf { it.lines.isNotEmpty() || it.isPureMusic }
     }
 
-    private suspend fun matchFromNetease(track: AudioTrack): ParsedLyrics? {
+    private suspend fun resolveLocalTrackLyrics(track: AudioTrack): ParsedLyrics? {
+        val sidecar = resolveLocalSidecar(track)
+        if (sidecar != null && sidecar.hasWordTiming) {
+            return sidecar
+        }
+
+        val embedded = resolveLocalEmbedded(track)
+        if (embedded != null && embedded.hasWordTiming) {
+            return if (sidecar != null && (!embedded.hasTranslation || !embedded.hasRomaji)) {
+                LyricsParser.mergeExternalSecondaryLines(embedded, sidecar, toleranceMs = 450L)
+            } else {
+                embedded
+            }
+        }
+
+        val localFallback = sidecar ?: embedded
+        if (localFallback?.isPureMusic == true) {
+            return localFallback
+        }
+
+        if (localFallback == null) {
+            return matchFromNetease(
+                track = track,
+                minScore = MIN_MATCH_SCORE_FALLBACK,
+                requireWordTiming = false
+            )
+        }
+
+        // Local track only has line-synced/plain lyrics: prefer high-confidence online word-by-word lyrics when available.
+        val onlineWord = matchFromNetease(
+            track = track,
+            minScore = MIN_MATCH_SCORE_WORD_UPGRADE,
+            requireWordTiming = true
+        )
+        if (onlineWord != null && onlineWord.hasWordTiming) {
+            return if (!onlineWord.hasTranslation || !onlineWord.hasRomaji) {
+                LyricsParser.mergeExternalSecondaryLines(onlineWord, localFallback, toleranceMs = 450L)
+            } else {
+                onlineWord
+            }
+        }
+        return localFallback
+    }
+
+    private suspend fun matchFromNetease(
+        track: AudioTrack,
+        minScore: Int = MIN_MATCH_SCORE_FALLBACK,
+        requireWordTiming: Boolean = false
+    ): ParsedLyrics? {
         val cleanTitle = cleanQuerySegment(track.title)
         if (cleanTitle.isBlank()) return null
         val cleanArtist = cleanQuerySegment(track.artist)
@@ -146,24 +330,44 @@ class LyricsRepository(context: Context) {
         }.getOrNull().orEmpty()
         if (candidates.isEmpty()) return null
 
-        val best = candidates
+        val ranked = candidates
             .mapNotNull { candidate ->
                 val songId = candidate.neteaseSongId ?: return@mapNotNull null
                 val score = scoreMatchCandidate(track, candidate, cleanTitle, cleanArtist)
-                if (score >= 45) songId to score else null
+                if (score >= minScore) songId to score else null
             }
-            .maxByOrNull { it.second }
-            ?.first ?: return null
+            .sortedByDescending { it.second }
+            .distinctBy { it.first }
+        if (ranked.isEmpty()) return null
 
-        val raw = runCatching {
-            executeWithRetry(maxRetries = 1) { NeteaseClient.fetchLyric(best) }
-        }.getOrNull() ?: return null
+        val topScore = ranked.first().second
+        val topTierThreshold = maxOf(minScore, topScore - 10)
+        val probeIds = ranked
+            .filter { it.second >= topTierThreshold }
+            .take(MAX_WORD_CANDIDATE_PROBES)
+            .map { it.first }
 
-        return LyricsParser.parseNetease(
-            trackId = track.id,
-            raw = raw,
-            isMatched = true
-        ).takeIf { it.lines.isNotEmpty() || it.isPureMusic }
+        var firstValid: ParsedLyrics? = null
+        for (songId in probeIds) {
+            val raw = runCatching {
+                executeWithRetry(maxRetries = 1) { NeteaseClient.fetchLyric(songId) }
+            }.getOrNull() ?: continue
+
+            val parsed = LyricsParser.parseNetease(
+                trackId = track.id,
+                raw = raw,
+                isMatched = true
+            ).takeIf { it.lines.isNotEmpty() || it.isPureMusic } ?: continue
+
+            if (parsed.hasWordTiming) {
+                return parsed
+            }
+            if (firstValid == null) {
+                firstValid = parsed
+            }
+        }
+
+        return if (requireWordTiming) null else firstValid
     }
 
     private fun scoreMatchCandidate(
@@ -228,12 +432,78 @@ class LyricsRepository(context: Context) {
         return File(cacheDir, "$hash.json")
     }
 
-    private fun saveToCache(key: String, lyrics: ParsedLyrics) {
-        memoryCache.put(key, lyrics)
+    private fun serializeLyricLine(line: LyricLine): JSONObject {
+        return JSONObject().apply {
+            put("s", line.startMs)
+            put("e", line.endMs)
+            put("t", line.text)
+            if (!line.translation.isNullOrBlank()) put("tr", line.translation)
+            if (!line.romaji.isNullOrBlank()) put("ro", line.romaji)
+            if (line.isDuet) put("duet", true)
+            if (line.isBackground) put("bgFlag", true)
+            if (line.words.isNotEmpty()) {
+                put(
+                    "w",
+                    JSONArray().apply {
+                        line.words.forEach { w ->
+                            put(
+                                JSONObject().apply {
+                                    put("s", w.startMs)
+                                    put("d", w.durationMs)
+                                    put("t", w.text)
+                                }
+                            )
+                        }
+                    }
+                )
+            }
+            line.backgroundLine?.let { bg ->
+                put("bg", serializeLyricLine(bg))
+            }
+        }
+    }
+
+    private fun deserializeLyricLine(o: JSONObject): LyricLine {
+        val wArr = o.optJSONArray("w")
+        val words = if (wArr != null && wArr.length() > 0) {
+            buildList(wArr.length()) {
+                for (j in 0 until wArr.length()) {
+                    val wo = wArr.optJSONObject(j) ?: continue
+                    add(
+                        LyricWord(
+                            startMs = wo.optLong("s", 0L),
+                            durationMs = wo.optLong("d", 1L),
+                            text = wo.optString("t")
+                        )
+                    )
+                }
+            }
+        } else {
+            emptyList()
+        }
+        val bgObj = o.optJSONObject("bg")
+        return LyricLine(
+            startMs = o.optLong("s", 0L),
+            endMs = o.optLong("e", 0L),
+            text = o.optString("t"),
+            translation = o.optString("tr").ifEmpty { null },
+            romaji = o.optString("ro").ifEmpty { null },
+            words = words,
+            isDuet = o.optBoolean("duet", false),
+            isBackground = o.optBoolean("bgFlag", false),
+            backgroundLine = bgObj?.let { deserializeLyricLine(it) }
+        )
+    }
+
+    private fun saveToCache(key: String, localSidecarSig: String, lyrics: ParsedLyrics) {
+        memoryCache.put(key, localSidecarSig to lyrics)
         runCatching {
             val root = JSONObject().apply {
+                put("v", CACHE_VERSION)
+                put("localSig", localSidecarSig)
                 put("trackId", lyrics.trackId)
                 put("sourceType", lyrics.sourceType.name)
+                if (!lyrics.formatLabel.isNullOrBlank()) put("fmt", lyrics.formatLabel)
                 put("isSynced", lyrics.isSynced)
                 put("isPureMusic", lyrics.isPureMusic)
                 put("hasWordTiming", lyrics.hasWordTiming)
@@ -245,31 +515,7 @@ class LyricsRepository(context: Context) {
                     "lines",
                     JSONArray().apply {
                         lyrics.lines.forEach { line ->
-                            put(
-                                JSONObject().apply {
-                                    put("s", line.startMs)
-                                    put("e", line.endMs)
-                                    put("t", line.text)
-                                    if (!line.translation.isNullOrBlank()) put("tr", line.translation)
-                                    if (!line.romaji.isNullOrBlank()) put("ro", line.romaji)
-                                    if (line.words.isNotEmpty()) {
-                                        put(
-                                            "w",
-                                            JSONArray().apply {
-                                                line.words.forEach { w ->
-                                                    put(
-                                                        JSONObject().apply {
-                                                            put("s", w.startMs)
-                                                            put("d", w.durationMs)
-                                                            put("t", w.text)
-                                                        }
-                                                    )
-                                                }
-                                            }
-                                        )
-                                    }
-                                }
-                            )
+                            put(serializeLyricLine(line))
                         }
                     }
                 )
@@ -283,11 +529,14 @@ class LyricsRepository(context: Context) {
         }
     }
 
-    private fun readFromDiskCache(key: String): ParsedLyrics? {
+    private fun readFromDiskCache(key: String, expectedLocalSig: String): ParsedLyrics? {
         val file = diskFileForKey(key)
         if (!file.exists() || file.length() < 8L) return null
         return runCatching {
             val root = JSONObject(file.readText(Charsets.UTF_8))
+            if (root.optInt("v", 1) != CACHE_VERSION) return@runCatching null
+            if (root.optString("localSig", "") != expectedLocalSig) return@runCatching null
+
             val sourceType = runCatching {
                 LyricSourceType.valueOf(root.optString("sourceType", LyricSourceType.NETEASE_LRC.name))
             }.getOrDefault(LyricSourceType.NETEASE_LRC)
@@ -302,36 +551,11 @@ class LyricsRepository(context: Context) {
             val lines = buildList(linesArr.length()) {
                 for (i in 0 until linesArr.length()) {
                     val o = linesArr.optJSONObject(i) ?: continue
-                    val wArr = o.optJSONArray("w")
-                    val words = if (wArr != null && wArr.length() > 0) {
-                        buildList(wArr.length()) {
-                            for (j in 0 until wArr.length()) {
-                                val wo = wArr.optJSONObject(j) ?: continue
-                                add(
-                                    LyricWord(
-                                        startMs = wo.optLong("s", 0L),
-                                        durationMs = wo.optLong("d", 1L),
-                                        text = wo.optString("t")
-                                    )
-                                )
-                            }
-                        }
-                    } else {
-                        emptyList()
-                    }
-                    add(
-                        LyricLine(
-                            startMs = o.optLong("s", 0L),
-                            endMs = o.optLong("e", 0L),
-                            text = o.optString("t"),
-                            translation = o.optString("tr").ifEmpty { null },
-                            romaji = o.optString("ro").ifEmpty { null },
-                            words = words
-                        )
-                    )
+                    add(deserializeLyricLine(o))
                 }
             }
             val matchedId = root.optLong("matchedSongId", -1L).takeIf { it > 0L }
+            val formatLabel = root.optString("fmt").ifEmpty { null }
             ParsedLyrics(
                 trackId = root.optString("trackId"),
                 sourceType = sourceType,
@@ -342,7 +566,8 @@ class LyricsRepository(context: Context) {
                 hasTranslation = root.optBoolean("hasTranslation", false),
                 hasRomaji = root.optBoolean("hasRomaji", false),
                 credits = credits,
-                matchedSongId = matchedId
+                matchedSongId = matchedId,
+                formatLabel = formatLabel
             )
         }.getOrNull()
     }

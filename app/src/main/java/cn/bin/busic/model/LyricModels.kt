@@ -3,7 +3,7 @@ package cn.bin.busic.model
 import androidx.compose.runtime.Immutable
 
 enum class LyricSourceType(val label: String) {
-    NETEASE_YRC("网易云 · 逐字"),
+    NETEASE_YRC("网易云"),
     NETEASE_LRC("网易云"),
     LOCAL_SIDECAR("本地 LRC"),
     LOCAL_EMBEDDED("音频内嵌"),
@@ -64,7 +64,10 @@ data class LyricLine(
     val text: String,
     val translation: String? = null,
     val romaji: String? = null,
-    val words: List<LyricWord> = emptyList()
+    val words: List<LyricWord> = emptyList(),
+    val isDuet: Boolean = false,
+    val isBackground: Boolean = false,
+    val backgroundLine: LyricLine? = null
 )
 
 @Immutable
@@ -78,8 +81,24 @@ data class ParsedLyrics(
     val hasTranslation: Boolean = false,
     val hasRomaji: Boolean = false,
     val credits: List<String> = emptyList(),
-    val matchedSongId: Long? = null
+    val matchedSongId: Long? = null,
+    val formatLabel: String? = null
 ) {
+    val displaySourceBadge: String
+        get() = when (sourceType) {
+            LyricSourceType.NETEASE_YRC,
+            LyricSourceType.NETEASE_LRC -> "网易云"
+            LyricSourceType.NETEASE_MATCHED -> "在线匹配"
+            LyricSourceType.LOCAL_SIDECAR -> {
+                val fmt = formatLabel?.takeIf { it.isNotBlank() } ?: "LRC"
+                "本地 $fmt"
+            }
+            LyricSourceType.LOCAL_EMBEDDED -> {
+                val fmt = formatLabel?.takeIf { it.isNotBlank() && it != "LRC" }
+                if (fmt != null) "内嵌 $fmt" else "音频内嵌"
+            }
+        }
+
     fun toCopyableText(secondaryMode: LyricSecondaryMode): String {
         if (isPureMusic) return "纯音乐，请尽情欣赏"
         return buildString {
@@ -97,6 +116,23 @@ data class ParsedLyrics(
                 if (showTrans) {
                     append('\n')
                     append(line.translation)
+                }
+                val bg = line.backgroundLine
+                if (bg != null && bg.text.isNotBlank()) {
+                    append('\n')
+                    append(bg.text)
+                    val showBgRoma = (secondaryMode == LyricSecondaryMode.ROMAJI || secondaryMode == LyricSecondaryMode.BOTH) &&
+                        !bg.romaji.isNullOrBlank()
+                    val showBgTrans = (secondaryMode == LyricSecondaryMode.TRANSLATION || secondaryMode == LyricSecondaryMode.BOTH) &&
+                        !bg.translation.isNullOrBlank()
+                    if (showBgRoma) {
+                        append('\n')
+                        append(bg.romaji)
+                    }
+                    if (showBgTrans) {
+                        append('\n')
+                        append(bg.translation)
+                    }
                 }
             }
         }

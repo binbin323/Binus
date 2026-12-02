@@ -78,6 +78,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -334,8 +335,15 @@ private fun tuneAmbientColor(argb: Int, targetVal: Float): Color {
     return Color(android.graphics.Color.HSVToColor(hsv))
 }
 
+private data class CoverLyricPreviewState(
+    val key: String,
+    val text: String,
+    val activeLine: LyricLine? = null
+)
+
 /**
  * Isolated single-line live lyric preview displayed on the Cover page between artwork and title.
+ * Supports 60/120fps GPU word-by-word sweep whenever word-timed lyrics are active.
  */
 @Composable
 fun CoverSingleLineLyricPreview(
@@ -344,31 +352,58 @@ fun CoverSingleLineLyricPreview(
     playbackProgress: StateFlow<PlaybackProgress>,
     lyricOffsetMs: Long,
     textColor: Color,
+    activeTextColor: Color = textColor,
+    isPlaying: Boolean = true,
+    enableWordKaraoke: Boolean = true,
     onOpenLyrics: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val progress by playbackProgress.collectAsStateWithLifecycle()
-    val effectiveMs = (progress.positionMs + lyricOffsetMs).coerceAtLeast(0L)
+    val readyLyrics = (lyricsState as? LyricsLoadState.Ready)?.lyrics?.takeIf { it.trackId == track.id }
+    val useFrameSync = readyLyrics != null &&
+        readyLyrics.isSynced &&
+        readyLyrics.hasWordTiming &&
+        enableWordKaraoke
 
-    val previewText = remember(track.id, lyricsState, effectiveMs) {
-        when (lyricsState) {
-            is LyricsLoadState.Ready -> {
-                val parsed = lyricsState.lyrics
-                when {
-                    parsed.trackId != track.id -> "轻点查看歌词"
-                    parsed.isPureMusic -> "♪ 纯音乐，请尽情欣赏"
-                    !parsed.isSynced -> parsed.lines.firstOrNull()?.text ?: "轻点查看歌词"
-                    parsed.lines.isEmpty() -> "轻点查看歌词"
-                    else -> {
-                        val idx = findActiveLineIndex(parsed.lines, effectiveMs)
-                        if (idx >= 0) parsed.lines[idx].text else "♪ ${track.title} · ${track.artist}"
+    val syncedPosState = rememberSyncedLyricPositionMs(
+        playbackProgress = playbackProgress,
+        isPlaying = isPlaying && useFrameSync,
+        offsetMs = lyricOffsetMs
+    )
+
+    val previewState by remember(track.id, lyricsState, enableWordKaraoke) {
+        derivedStateOf {
+            val effectiveMs = syncedPosState.value
+            when (lyricsState) {
+                is LyricsLoadState.Ready -> {
+                    val parsed = lyricsState.lyrics
+                    when {
+                        parsed.trackId != track.id -> CoverLyricPreviewState("idle", "轻点查看歌词")
+                        parsed.isPureMusic -> CoverLyricPreviewState("pure", "♪ 纯音乐，请尽情欣赏")
+                        !parsed.isSynced -> {
+                            val first = parsed.lines.firstOrNull()?.text ?: "轻点查看歌词"
+                            CoverLyricPreviewState("plain_$first", first)
+                        }
+                        parsed.lines.isEmpty() -> CoverLyricPreviewState("empty_lines", "轻点查看歌词")
+                        else -> {
+                            val idx = findActiveLineIndex(parsed.lines, effectiveMs)
+                            if (idx >= 0) {
+                                val line = parsed.lines[idx]
+                                CoverLyricPreviewState(
+                                    key = "line_${parsed.trackId}_${idx}_${line.startMs}",
+                                    text = line.text,
+                                    activeLine = line.takeIf { enableWordKaraoke && it.words.isNotEmpty() }
+                                )
+                            } else {
+                                CoverLyricPreviewState("intro_${track.id}", "♪ ${track.title} · ${track.artist}")
+                            }
+                        }
                     }
                 }
+                is LyricsLoadState.Loading -> CoverLyricPreviewState("loading", "正在加载歌词…")
+                is LyricsLoadState.Empty -> CoverLyricPreviewState("empty", "暂无歌词 · 点击搜索匹配")
+                is LyricsLoadState.Error -> CoverLyricPreviewState("error", "歌词加载失败 · 点击查看")
+                LyricsLoadState.Idle -> CoverLyricPreviewState("idle", "轻点查看歌词")
             }
-            is LyricsLoadState.Loading -> "正在加载歌词…"
-            is LyricsLoadState.Empty -> "暂无歌词 · 点击搜索匹配"
-            is LyricsLoadState.Error -> "歌词加载失败 · 点击查看"
-            LyricsLoadState.Idle -> "轻点查看歌词"
         }
     }
 
@@ -381,23 +416,142 @@ fun CoverSingleLineLyricPreview(
         contentAlignment = Alignment.Center
     ) {
         AnimatedContent(
-            targetState = previewText,
+            targetState = previewState,
+            contentKey = { it.key },
             transitionSpec = {
                 (slideInVertically(tween(220)) { it / 3 } + fadeIn(tween(220)))
                     .togetherWith(slideOutVertically(tween(160)) { -it / 3 } + fadeOut(tween(160)))
             },
             label = "coverSingleLineLyric"
-        ) { lineText ->
-            Text(
-                text = lineText,
-                style = MiuixTheme.textStyles.body2,
-                color = textColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
-            )
+        ) { state ->
+            val wordLine = state.activeLine
+            if (wordLine != null && wordLine.words.isNotEmpty()) {
+                SingleLineWordKaraokeText(
+                    line = wordLine,
+                    activeColor = activeTextColor,
+                    dimColor = textColor.copy(alpha = 0.56f),
+                    positionMsProvider = { syncedPosState.value }
+                )
+            } else {
+                Text(
+                    text = state.text,
+                    style = MiuixTheme.textStyles.body2,
+                    color = textColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
+                )
+            }
         }
     }
+}
+
+private data class WordCharSpan(
+    val word: LyricWord,
+    val startChar: Int,
+    val endChar: Int
+)
+
+@Composable
+private fun SingleLineWordKaraokeText(
+    line: LyricLine,
+    activeColor: Color,
+    dimColor: Color,
+    positionMsProvider: () -> Long
+) {
+    val wordSpans = remember(line.text, line.words) {
+        val len = line.text.length
+        var cursor = 0
+        buildList<WordCharSpan>(line.words.size) {
+            for (word in line.words) {
+                val segment = if (cursor == 0) word.text.trimStart() else word.text
+                if (segment.isEmpty()) continue
+                val start = cursor.coerceAtMost(len)
+                val end = (cursor + segment.length).coerceAtMost(len)
+                cursor = end
+                add(WordCharSpan(word = word, startChar = start, endChar = end))
+            }
+        }
+    }
+    var layoutResult by remember(line.text) { mutableStateOf<TextLayoutResult?>(null) }
+
+    Text(
+        text = line.text,
+        style = MiuixTheme.textStyles.body2,
+        fontWeight = FontWeight.Medium,
+        color = activeColor,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        textAlign = TextAlign.Center,
+        onTextLayout = { layoutResult = it },
+        modifier = Modifier
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                val layout = layoutResult
+                val w = size.width
+                if (layout == null || w <= 0f || layout.lineCount <= 0 || wordSpans.isEmpty()) {
+                    return@drawWithContent
+                }
+                val now = positionMsProvider()
+                val firstStart = wordSpans.first().word.startMs
+                val lastEnd = wordSpans.maxOf { it.word.startMs + it.word.durationMs }
+                when {
+                    now <= firstStart -> {
+                        drawRect(color = dimColor, blendMode = BlendMode.SrcIn)
+                    }
+                    now >= lastEnd -> {
+                        drawRect(color = activeColor, blendMode = BlendMode.SrcIn)
+                    }
+                    else -> {
+                        val visibleEnd = layout.getLineEnd(0, visibleEnd = true).coerceAtLeast(0)
+                        var sweepX = layout.getLineLeft(0)
+                        for (span in wordSpans) {
+                            val word = span.word
+                            val sIdx = span.startChar.coerceIn(0, visibleEnd)
+                            val eIdx = span.endChar.coerceIn(sIdx, visibleEnd)
+                            val startX = runCatching {
+                                layout.getHorizontalPosition(sIdx, usePrimaryDirection = true)
+                            }.getOrDefault(sweepX)
+                            val endX = runCatching {
+                                layout.getHorizontalPosition(eIdx, usePrimaryDirection = true)
+                            }.getOrDefault(startX)
+
+                            if (now < word.startMs) {
+                                sweepX = startX
+                                break
+                            }
+                            val wordEndMs = word.startMs + word.durationMs.coerceAtLeast(1L)
+                            if (now < wordEndMs) {
+                                val frac = ((now - word.startMs).toFloat() / word.durationMs.coerceAtLeast(1L).toFloat())
+                                    .coerceIn(0f, 1f)
+                                sweepX = startX + (endX - startX) * frac
+                                break
+                            }
+                            sweepX = endX
+                        }
+                        val featherPx = 12f
+                        val softStart = ((sweepX - featherPx * 0.45f) / w).coerceIn(0f, 1f)
+                        val softEnd = ((sweepX + featherPx * 0.55f) / w).coerceIn((softStart + 0.001f).coerceAtMost(1f), 1f)
+                        if (softStart >= 0.999f) {
+                            drawRect(color = activeColor, blendMode = BlendMode.SrcIn)
+                        } else if (softEnd <= 0.001f) {
+                            drawRect(color = dimColor, blendMode = BlendMode.SrcIn)
+                        } else {
+                            drawRect(
+                                brush = Brush.horizontalGradient(
+                                    0f to activeColor,
+                                    softStart to activeColor,
+                                    softEnd to dimColor,
+                                    1f to dimColor
+                                ),
+                                blendMode = BlendMode.SrcIn
+                            )
+                        }
+                    }
+                }
+            }
+    )
 }
 
 private sealed interface LyricStageItem {
@@ -597,7 +751,7 @@ fun NowPlayingLyricsStage(
         val readyLyrics = (lyricsState as? LyricsLoadState.Ready)?.lyrics
         val hasSecondary = readyLyrics != null && (readyLyrics.hasTranslation || readyLyrics.hasRomaji)
         LyricsUtilityToolbar(
-            sourceLabel = readyLyrics?.sourceType?.label,
+            sourceLabel = readyLyrics?.displaySourceBadge,
             hasSecondary = hasSecondary,
             secondaryMode = settings.secondaryMode,
             stemConfig = stemConfig,
@@ -979,14 +1133,42 @@ private fun LyricLineItemRow(
     )
 
     val isCentered = settings.alignment == LyricAlignment.CENTER
-    val align = if (isCentered) Alignment.CenterHorizontally else Alignment.Start
-    val textAlign = if (isCentered) TextAlign.Center else TextAlign.Start
-    val origin = if (isCentered) TransformOrigin.Center else TransformOrigin(0f, 0.5f)
+    val isRightAligned = !isCentered && line.isDuet
+    val align = when {
+        isCentered -> Alignment.CenterHorizontally
+        isRightAligned -> Alignment.End
+        else -> Alignment.Start
+    }
+    val textAlign = when {
+        isCentered -> TextAlign.Center
+        isRightAligned -> TextAlign.End
+        else -> TextAlign.Start
+    }
+    val flowArrangement = when {
+        isCentered -> Arrangement.Center
+        isRightAligned -> Arrangement.End
+        else -> Arrangement.Start
+    }
+    val origin = when {
+        isCentered -> TransformOrigin.Center
+        isRightAligned -> TransformOrigin(1f, 0.5f)
+        else -> TransformOrigin(0f, 0.5f)
+    }
 
-    val mainFontSize = settings.fontSize.mainSp.sp
-    val mainLineHeight = (settings.fontSize.mainSp * 1.36f).sp
+    val effectiveMainSp = if (line.isBackground) {
+        (settings.fontSize.mainSp * 0.78f).toInt().coerceAtLeast(15)
+    } else {
+        settings.fontSize.mainSp
+    }
+    val mainFontSize = effectiveMainSp.sp
+    val mainLineHeight = (effectiveMainSp * 1.36f).sp
     val subFontSize = settings.fontSize.subSp.sp
     val subLineHeight = (settings.fontSize.subSp * 1.35f).sp
+    val effectivePrimaryColor = if (line.isBackground) {
+        primaryTextColor.copy(alpha = if (isActive) 0.86f else 0.78f)
+    } else {
+        primaryTextColor
+    }
 
     val showRomaji = (settings.secondaryMode == LyricSecondaryMode.ROMAJI ||
         settings.secondaryMode == LyricSecondaryMode.BOTH) && !line.romaji.isNullOrBlank()
@@ -1023,12 +1205,12 @@ private fun LyricLineItemRow(
             .padding(vertical = 3.dp, horizontal = 2.dp)
     ) {
         if (useWordKaraoke) {
-            YrcKaraokeLine(
+            WordKaraokeLine(
                 words = line.words,
-                isCentered = isCentered,
-                fontSizeSp = settings.fontSize.mainSp,
-                activeColor = primaryTextColor,
-                dimColor = primaryTextColor.copy(alpha = 0.30f),
+                horizontalArrangement = flowArrangement,
+                fontSizeSp = effectiveMainSp,
+                activeColor = effectivePrimaryColor,
+                dimColor = effectivePrimaryColor.copy(alpha = 0.30f),
                 positionMsProvider = positionMsProvider
             )
         } else {
@@ -1037,7 +1219,7 @@ private fun LyricLineItemRow(
                 fontSize = mainFontSize,
                 lineHeight = mainLineHeight,
                 fontWeight = if (isActive || !isSynced) FontWeight.Bold else FontWeight.SemiBold,
-                color = primaryTextColor,
+                color = effectivePrimaryColor,
                 textAlign = textAlign,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -1068,17 +1250,77 @@ private fun LyricLineItemRow(
                 modifier = Modifier.fillMaxWidth()
             )
         }
+
+        val bg = line.backgroundLine
+        if (bg != null && bg.text.isNotBlank()) {
+            val bgSp = (settings.fontSize.mainSp * 0.72f).toInt().coerceAtLeast(14)
+            val bgColor = primaryTextColor.copy(alpha = if (isActive) 0.78f else 0.62f)
+            val useBgKaraoke = isSynced && isActive && settings.enableWordKaraoke && bg.words.isNotEmpty()
+            Spacer(modifier = Modifier.height(6.dp))
+            if (useBgKaraoke) {
+                WordKaraokeLine(
+                    words = bg.words,
+                    horizontalArrangement = flowArrangement,
+                    fontSizeSp = bgSp,
+                    activeColor = bgColor,
+                    dimColor = bgColor.copy(alpha = 0.32f),
+                    positionMsProvider = positionMsProvider
+                )
+            } else {
+                Text(
+                    text = bg.text,
+                    fontSize = bgSp.sp,
+                    lineHeight = (bgSp * 1.35f).sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = bgColor,
+                    textAlign = textAlign,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            val showBgRomaji = (settings.secondaryMode == LyricSecondaryMode.ROMAJI ||
+                settings.secondaryMode == LyricSecondaryMode.BOTH) && !bg.romaji.isNullOrBlank()
+            val showBgTranslation = (settings.secondaryMode == LyricSecondaryMode.TRANSLATION ||
+                settings.secondaryMode == LyricSecondaryMode.BOTH) && !bg.translation.isNullOrBlank()
+
+            if (showBgRomaji) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = bg.romaji.orEmpty(),
+                    fontSize = (settings.fontSize.subSp - 2).coerceAtLeast(11).sp,
+                    lineHeight = ((settings.fontSize.subSp - 2).coerceAtLeast(11) * 1.32f).sp,
+                    fontWeight = FontWeight.Medium,
+                    color = secondaryTextColor.copy(alpha = if (isActive) 0.68f else 0.56f),
+                    textAlign = textAlign,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            if (showBgTranslation) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = bg.translation.orEmpty(),
+                    fontSize = (settings.fontSize.subSp - 1).coerceAtLeast(12).sp,
+                    lineHeight = ((settings.fontSize.subSp - 1).coerceAtLeast(12) * 1.32f).sp,
+                    fontWeight = FontWeight.Medium,
+                    color = secondaryTextColor.copy(alpha = if (isActive) 0.72f else 0.60f),
+                    textAlign = textAlign,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
     }
 }
 
 /**
- * Draw-phase GPU word-by-word karaoke sweep: zero recomposition at 60/120fps.
+ * Draw-phase GPU word-by-word karaoke sweep supporting YRC / TTML / QRC / KRC / ESLRC / LYS:
+ * zero recomposition at 60/120fps.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun YrcKaraokeLine(
+private fun WordKaraokeLine(
     words: List<LyricWord>,
-    isCentered: Boolean,
+    horizontalArrangement: Arrangement.Horizontal,
     fontSizeSp: Int,
     activeColor: Color,
     dimColor: Color,
@@ -1086,8 +1328,10 @@ private fun YrcKaraokeLine(
 ) {
     val lineHeightSp = (fontSizeSp * 1.36f).sp
     FlowRow(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = if (isCentered) Arrangement.Center else Arrangement.Start,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 2.dp),
+        horizontalArrangement = horizontalArrangement,
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         words.forEach { word ->

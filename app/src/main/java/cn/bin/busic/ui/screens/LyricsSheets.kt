@@ -202,7 +202,7 @@ fun LyricsSettingsBottomSheet(
                         onUpdateSettings { it.copy(enableWordKaraoke = enabled) }
                     },
                     title = "逐字歌词推进",
-                    summary = "网易云逐字歌词按毫秒平滑扫光"
+                    summary = "按演唱进度平滑高亮"
                 )
                 SwitchPreference(
                     checked = settings.enableDepthBlur,
