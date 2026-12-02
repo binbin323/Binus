@@ -403,11 +403,9 @@ fun BusicAppRoot(viewModel: BusicViewModel) {
                                                 onSelectSortOrder = viewModel::setTrackSortOrder,
                                                 onSelectNeteaseQuality = viewModel::updateNeteaseQuality,
                                                 onOpenStemMixer = { viewModel.setStemMixerSheetOpen(true) },
-                                                onClearRecent = viewModel::clearRecentHistory,
                                                 onOpenLocalFolders = { viewModel.openDetail(DetailPage.LocalFolders) },
                                                 onOpenNetease = { viewModel.openDetail(DetailPage.Netease) },
-                                                onOpenOnlineSources = { viewModel.openDetail(DetailPage.OnlineSources) },
-                                                onOpenOnboarding = viewModel::reopenOnboarding
+                                                onOpenOnlineSources = { viewModel.openDetail(DetailPage.OnlineSources) }
                                             )
                                         }
 

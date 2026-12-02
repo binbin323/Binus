@@ -60,7 +60,6 @@ import cn.bin.busic.ui.theme.QuickCloudAccent
 import cn.bin.busic.ui.theme.QuickFavoritesAccent
 import cn.bin.busic.ui.theme.QuickLocalAccent
 import kotlinx.coroutines.delay
-import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
@@ -631,11 +630,9 @@ fun SettingsScreen(
     onSelectSortOrder: (TrackSortOrder) -> Unit,
     onSelectNeteaseQuality: (NeteaseQuality) -> Unit,
     onOpenStemMixer: () -> Unit,
-    onClearRecent: () -> Unit,
     onOpenLocalFolders: () -> Unit,
     onOpenNetease: () -> Unit,
-    onOpenOnlineSources: () -> Unit,
-    onOpenOnboarding: () -> Unit = {}
+    onOpenOnlineSources: () -> Unit
 ) {
     BackHandler(onBack = onBack)
     val scrollBehavior = MiuixScrollBehavior()
@@ -835,67 +832,6 @@ fun SettingsScreen(
                             }
                         },
                         onClick = onOpenOnlineSources
-                    )
-                }
-            }
-
-            item(key = "settingsHistoryTitle") {
-                SmallTitle(text = "播放记录")
-            }
-
-            item(key = "settingsHistoryCard") {
-                val hasRecent = state.recentTracks.isNotEmpty()
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp)
-                ) {
-                    ArrowPreference(
-                        title = "清空最近播放记录",
-                        titleColor = if (hasRecent) {
-                            BasicComponentDefaults.titleColor(color = MiuixTheme.colorScheme.error)
-                        } else {
-                            BasicComponentDefaults.titleColor()
-                        },
-                        summary = if (hasRecent) {
-                            "清除全部 ${state.recentTracks.size} 条播放历史"
-                        } else {
-                            "暂无最近播放记录"
-                        },
-                        enabled = hasRecent,
-                        startAction = {
-                            Icon(
-                                imageVector = BusicIcons.Delete,
-                                contentDescription = null,
-                                tint = if (hasRecent) {
-                                    MiuixTheme.colorScheme.error
-                                } else {
-                                    MiuixTheme.colorScheme.disabledOnSecondaryVariant
-                                },
-                                modifier = Modifier
-                                    .padding(end = 12.dp)
-                                    .size(20.dp)
-                            )
-                        },
-                        onClick = onClearRecent
-                    )
-                }
-            }
-
-            item(key = "settingsGuideTitle") {
-                SmallTitle(text = "使用引导")
-            }
-
-            item(key = "settingsGuideCard") {
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp)
-                ) {
-                    ArrowPreference(
-                        title = "重新查看首次引导",
-                        summary = "重新配置系统权限与播放页自定义样式",
-                        onClick = onOpenOnboarding
                     )
                 }
             }
