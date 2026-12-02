@@ -223,6 +223,109 @@ class StemSeparationTest {
     }
 
     @Test
+    fun accompanimentModeSuppressesDiffuseCentreReverbAfterDryVocalStops() {
+        for (sr in listOf(44_100, 48_000, 96_000, 192_000)) {
+            val n = sr
+            val dryEnd = (sr * 0.4).toInt()
+            val mix = FloatArray(n * 2)
+            for (i in 0 until n) {
+                val t = i.toDouble() / sr
+                val dry = if (i < dryEnd) 0.28 * sin(2 * PI * 660 * t) else 0.0
+                val decay = if (i >= dryEnd) kotlin.math.exp(-(i - dryEnd).toDouble() / (sr * 0.16)) else 0.0
+                // Diffuse reverb has more Side than Mid energy, so the centre-coherence mask closes.
+                val mid = dry + 0.04 * decay * sin(2 * PI * 660 * t)
+                val side = 0.10 * decay * cos(2 * PI * 660 * t)
+                mix[i * 2] = (mid + side).toFloat()
+                mix[i * 2 + 1] = (mid - side).toFloat()
+            }
+            val output = mix.copyOf()
+            SpectralVocalSeparator(sr).apply { setGainsImmediate(0f, 1f) }
+                .processStereoInterleaved(output, n, 0f, 1f)
+            var inputEnergy = 0.0
+            var outputEnergy = 0.0
+            for (i in (sr * 0.48).toInt() until (sr * 0.58).toInt()) {
+                val j = i + SpectralVocalSeparator.FFT_SIZE
+                val before = (mix[i * 2] + mix[i * 2 + 1]) * 0.5
+                val after = (output[j * 2] + output[j * 2 + 1]) * 0.5
+                inputEnergy += before * before
+                outputEnergy += after * after
+            }
+            val db = 10 * log10((outputEnergy + 1e-20) / inputEnergy)
+            assertTrue("Centre reverb should drop >= 12 dB at $sr Hz, got $db dB", db <= -12.0)
+        }
+    }
+
+    @Test
+    fun separatorResetClearsVocalAndReverbHistory() {
+        val sep = SpectralVocalSeparator().apply { setGainsImmediate(0f, 1f) }
+        val signal = FloatArray(32_768) { i ->
+            (0.3 * sin(2 * PI * 660 * (i / 2) / 44_100)).toFloat()
+        }
+        sep.processStereoInterleaved(signal, signal.size / 2, 0f, 1f)
+        sep.reset()
+        val silence = FloatArray(16_384)
+        sep.processStereoInterleaved(silence, silence.size / 2, 0f, 1f)
+        assertTrue("Reset must not leave audio from the previous track", silence.all { it == 0f })
+
+        val next = FloatArray(32_768) { i ->
+            (0.3 * sin(2 * PI * 1380 * (i / 2) / 44_100)).toFloat()
+        }
+        val fresh = next.copyOf()
+        sep.processStereoInterleaved(next, next.size / 2, 0f, 1f)
+        SpectralVocalSeparator().apply { setGainsImmediate(0f, 1f) }
+            .processStereoInterleaved(fresh, fresh.size / 2, 0f, 1f)
+        for (i in next.indices) {
+            assertEquals("Reset state differs from a fresh separator at $i", fresh[i], next[i], 1e-6f)
+        }
+    }
+
+    @Test
+    fun sampleAndBlockProcessingAgreeAcrossSampleRates() {
+        for (sr in listOf(8_000, 44_100, 48_000, 96_000, 192_000)) {
+            val n = 16_384
+            val input = FloatArray(n * 2)
+            for (i in 0 until n) {
+                val t = i.toDouble() / sr
+                val mid = 0.25 * sin(2 * PI * 660 * t)
+                val side = 0.08 * cos(2 * PI * 660 * t)
+                input[i * 2] = (mid + side + 0.1 * sin(2 * PI * 1380 * t)).toFloat()
+                input[i * 2 + 1] = (mid - side).toFloat()
+            }
+            val block = input.copyOf()
+            SpectralVocalSeparator(sr).apply { setGainsImmediate(0f, 1f) }
+                .processStereoInterleaved(block, n, 0f, 1f)
+            val single = SpectralVocalSeparator(sr).apply { setGainsImmediate(0f, 1f) }
+            val pair = FloatArray(2)
+            for (i in 0 until n) {
+                single.processStereoSample(input[i * 2], input[i * 2 + 1], 0f, 1f, pair)
+                assertTrue("Non-finite output at $sr Hz", pair.all { it.isFinite() })
+                assertEquals("Left mismatch at $sr Hz, frame $i", block[i * 2], pair[0], 1e-6f)
+                assertEquals("Right mismatch at $sr Hz, frame $i", block[i * 2 + 1], pair[1], 1e-6f)
+            }
+        }
+    }
+
+    @Test
+    fun hiResFaderDoesNotSpeedUpWithSampleRate() {
+        for (sr in listOf(96_000, 192_000)) {
+            val sep = SpectralVocalSeparator(sr).apply { setGainsImmediate(1f, 1f) }
+            val pair = FloatArray(2)
+            val changeAt = sr / 2
+            val probeAt = changeAt + (sr * 0.04).toInt() + SpectralVocalSeparator.FFT_SIZE
+            for (n in 0..probeAt) {
+                val gain = if (n < changeAt) 1f else 0f
+                // Equal stem gains bypass all masks; DC makes the fader envelope observable.
+                sep.processStereoSample(0.25f, 0.25f, gain, gain, pair)
+            }
+            val remainingGain = pair[0] / 0.25f
+            assertTrue(
+                "40 ms into the fade at $sr Hz, expected the calibrated envelope, got $remainingGain",
+                remainingGain in 0.035f..0.18f
+            )
+        }
+    }
+
+    @Test
     fun pcm16FloatConversionsClampAndRoundTripAccurately() {
         assertEquals(0f, pcm16ToFloatSample(0), 0.0001f)
         assertEquals(-1f, pcm16ToFloatSample(Short.MIN_VALUE), 0.0001f)

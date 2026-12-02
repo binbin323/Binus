@@ -13,18 +13,20 @@ import kotlin.math.sqrt
  *
  * Algorithm:
  * - 2048-point STFT with 75% overlap (hop = 512, periodic Sqrt-Hann window -> exact COLA unity).
- * - 2-for-1 real stereo FFT packing (1 forward FFT + 1 inverse FFT per hop -> <0.3% mobile CPU).
- * - Smoothed cross-spectral Wiener center-coherence ratio (`max(0, P_mid - P_side) / P_mid`)
- *   that preserves full stereo width of panned/ambient accompaniment (never collapses to mono).
+ * - 2-for-1 real stereo FFT packing (1 forward FFT + 1 inverse FFT per hop).
+ * - Smoothed cross-spectral Wiener center-coherence ratio (`max(0, P_mid - P_side) / P_mid`).
+ *   Side suppression is restricted to the estimated vocal share rather than dropping all stereo information.
  * - Two direction-specific masks, picked by the sign of `vocalGain - accompanimentGain`:
  *   - Accompaniment direction: an aggressive mid mask (`ratio^0.7`, band up to 16 kHz) plus a
  *     side-channel vocal estimate, so the vocal's stereo part (reverb, widening, delays) is
- *     removed together with its dry centre.
+ *     removed together with its dry centre. A separate, non-feedback mid-tail mask catches
+ *     diffuse centre reverb after its L/R coherence drops.
  *   - Vocal direction: a conservative mid mask (`ratio^1.5`) gated by the pan gain of the
  *     dominant coherent source, so partially panned instruments are not kept as "vocals".
  * - Raised-cosine frequency band envelopes protect sub-bass & kick drums (<130 Hz).
  * - Lightweight broadband transient guard so center-panned snare hits retain punch.
- * - Asymmetric attack/release mask smoothing eliminates watery "musical noise" artifacts.
+ * - Asymmetric attack/release mask smoothing reduces watery "musical noise" artifacts.
+ *   All temporal coefficients are sample-rate adjusted to retain the 44.1 kHz time constants.
  *
  * Parameters were tuned on the MUSDB18 7 s train excerpts and checked on the test excerpts.
  *
@@ -52,6 +54,7 @@ class SpectralVocalSeparator(sampleRateHz: Int = 44_100) {
         // Side-channel vocal model: P_sideVocal = DIRECT * P_vocal + TAIL * reverbTail(P_vocal)
         private const val SIDE_DIRECT_RATIO = 0.3f
         private const val SIDE_TAIL_RATIO = 0.6f
+        private const val MID_TAIL_RATIO = 0.6f   // keep suppressing diffuse centre reverb after the dry vocal ends
         private const val SIDE_TAIL_DECAY = 0.95f  // per hop (~0.26 s energy time constant)
         private const val SIDE_ATTACK = 0.7f
         private const val SIDE_RELEASE = 0.4f
@@ -116,12 +119,23 @@ class SpectralVocalSeparator(sampleRateHz: Int = 44_100) {
     private val runningMagM = FloatArray(NUM_BINS)
     private val smoothAccMask = FloatArray(NUM_BINS)
     private val smoothVocalMask = FloatArray(NUM_BINS)
-    private val sideTail = FloatArray(NUM_BINS)
+    private val vocalPowerTail = FloatArray(NUM_BINS)
+    private val smoothMidTailGain = FloatArray(NUM_BINS)
     private val smoothSideGain = FloatArray(NUM_BINS)
 
     // Precomputed snare-band bin bounds
     private var snareLoBin = 12
     private var snareHiBin = 280
+
+    // Coefficients below are calibrated at 44.1 kHz; preserve their time constants at other rates.
+    private var statAlpha = STAT_ALPHA
+    private var maskAttack = MASK_ATTACK
+    private var maskRelease = MASK_RELEASE
+    private var sideAttack = SIDE_ATTACK
+    private var sideRelease = SIDE_RELEASE
+    private var sideTailDecay = SIDE_TAIL_DECAY
+    private var magnitudeDecay = 0.72f
+    private var faderAlpha = 0.45f
 
     // Smoothed real-time faders (updated per hop for zipper-free mixing)
     private var curVocalGain = 1f
@@ -133,6 +147,16 @@ class SpectralVocalSeparator(sampleRateHz: Int = 44_100) {
 
     fun configure(newSampleRate: Int) {
         sampleRate = newSampleRate.coerceIn(8_000, 192_000)
+        val hopTimeRatio = 44_100f / sampleRate
+        fun decayAtRate(decay: Float) = decay.pow(hopTimeRatio)
+        statAlpha = 1f - decayAtRate(1f - STAT_ALPHA)
+        maskAttack = 1f - decayAtRate(1f - MASK_ATTACK)
+        maskRelease = 1f - decayAtRate(1f - MASK_RELEASE)
+        sideAttack = 1f - decayAtRate(1f - SIDE_ATTACK)
+        sideRelease = 1f - decayAtRate(1f - SIDE_RELEASE)
+        sideTailDecay = decayAtRate(SIDE_TAIL_DECAY)
+        magnitudeDecay = decayAtRate(0.72f)
+        faderAlpha = 1f - decayAtRate(1f - 0.45f)
         rebuildBandWeights()
         reset()
     }
@@ -148,7 +172,8 @@ class SpectralVocalSeparator(sampleRateHz: Int = 44_100) {
         runningMagM.fill(0f)
         smoothAccMask.fill(0f)
         smoothVocalMask.fill(0f)
-        sideTail.fill(0f)
+        vocalPowerTail.fill(0f)
+        smoothMidTailGain.fill(0f)
         smoothSideGain.fill(0f)
         hopCursor = 0
     }
@@ -227,8 +252,8 @@ class SpectralVocalSeparator(sampleRateHz: Int = 44_100) {
         olaBufR.fill(0f, FFT_SIZE - HOP_SIZE, FFT_SIZE)
 
         // 2. Smooth fader transitions across hops (~20ms smooth response)
-        curVocalGain += (targetVocalGain - curVocalGain) * 0.45f
-        curAccGain += (targetAccGain - curAccGain) * 0.45f
+        curVocalGain += (targetVocalGain - curVocalGain) * faderAlpha
+        curAccGain += (targetAccGain - curAccGain) * faderAlpha
         val gVoc = curVocalGain
         val gAcc = curAccGain
         val deltaGain = gVoc - gAcc
@@ -286,7 +311,7 @@ class SpectralVocalSeparator(sampleRateHz: Int = 44_100) {
                     activeSnareBins++
                 }
             }
-            runningMagM[k] = prevMag * 0.72f + magM * 0.28f
+            runningMagM[k] = prevMag * magnitudeDecay + magM * (1f - magnitudeDecay)
         }
 
         // Detect sharp broadband snare-like percussive onset across >45% of mid-band bins
@@ -311,9 +336,9 @@ class SpectralVocalSeparator(sampleRateHz: Int = 44_100) {
             val psFreq = smoothAcrossBins(rawPs, k)
             val diffFreq = smoothAcrossBins(rawDiff, k)
 
-            val smPm = smoothPm[k] * (1f - STAT_ALPHA) + pmFreq * STAT_ALPHA
-            val smPs = smoothPs[k] * (1f - STAT_ALPHA) + psFreq * STAT_ALPHA
-            val smDiff = smoothDiff[k] * (1f - STAT_ALPHA) + diffFreq * STAT_ALPHA
+            val smPm = smoothPm[k] * (1f - statAlpha) + pmFreq * statAlpha
+            val smPs = smoothPs[k] * (1f - statAlpha) + psFreq * statAlpha
+            val smDiff = smoothDiff[k] * (1f - statAlpha) + diffFreq * statAlpha
             smoothPm[k] = smPm
             smoothPs[k] = smPs
             smoothDiff[k] = smDiff
@@ -324,7 +349,7 @@ class SpectralVocalSeparator(sampleRateHz: Int = 44_100) {
 
             val accShaped = if (centerRatio > 0f) centerRatio.pow(ACC_MASK_POWER) else 0f
             val accTarget = (accShaped * accBandWeight[k] * guard).coerceIn(0f, 1f)
-            val accMask = smoothTowards(smoothAccMask[k], accTarget, MASK_ATTACK, MASK_RELEASE)
+            val accMask = smoothTowards(smoothAccMask[k], accTarget, maskAttack, maskRelease)
             smoothAccMask[k] = accMask
 
             val vocalShaped = if (centerRatio > 0f) {
@@ -333,19 +358,26 @@ class SpectralVocalSeparator(sampleRateHz: Int = 44_100) {
                 0f
             }
             val vocalTarget = (vocalShaped * vocalBandWeight[k] * guard).coerceIn(0f, 1f)
-            val vocalMask = smoothTowards(smoothVocalMask[k], vocalTarget, MASK_ATTACK, MASK_RELEASE)
+            val vocalMask = smoothTowards(smoothVocalMask[k], vocalTarget, maskAttack, maskRelease)
             smoothVocalMask[k] = vocalMask
 
             // Side-channel vocal power: a direct share of the extracted centre vocal plus a decaying
             // reverb tail of it. Its Wiener share of the side power is removed with the centre vocal.
             val pVocal = accMask * accMask * rawPm[k]
-            val pSideVocal = SIDE_DIRECT_RATIO * pVocal + SIDE_TAIL_RATIO * sideTail[k]
-            sideTail[k] = sideTail[k] * SIDE_TAIL_DECAY + (1f - SIDE_TAIL_DECAY) * pVocal
+            val pSideVocal = SIDE_DIRECT_RATIO * pVocal + SIDE_TAIL_RATIO * vocalPowerTail[k]
+            vocalPowerTail[k] = vocalPowerTail[k] * sideTailDecay + (1f - sideTailDecay) * pVocal
             val sideTarget = (pSideVocal / (smPs + EPS)).coerceAtMost(1f) * accBandWeight[k]
-            val sideGain = smoothTowards(smoothSideGain[k], sideTarget, SIDE_ATTACK, SIDE_RELEASE)
+            val sideGain = smoothTowards(smoothSideGain[k], sideTarget, sideAttack, sideRelease)
             smoothSideGain[k] = sideGain
 
-            val mask = if (useAccMasks) accMask else vocalMask
+            // Diffuse centre reverb may have no positive L/R correlation after the dry vocal
+            // stops. Use the same finite tail estimate to cover it, without feeding this extra
+            // suppression back into pVocal (which would keep a false vocal estimate alive).
+            val midTailTarget = (MID_TAIL_RATIO * vocalPowerTail[k] / (smPm + EPS)).coerceAtMost(1f) * accBandWeight[k]
+            val midTailGain = smoothTowards(smoothMidTailGain[k], midTailTarget, maskAttack, maskRelease)
+            smoothMidTailGain[k] = midTailGain
+
+            val mask = if (useAccMasks) maxOf(accMask, midTailGain) else vocalMask
             val sideMask = if (useAccMasks) sideGain else 0f
 
             if (k == 0 || k == FFT_SIZE / 2) {
