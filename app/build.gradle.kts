@@ -1,6 +1,20 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+}
+
+val keystoreProps = Properties().apply {
+    val propsFile = rootProject.file("keystore.properties")
+    if (propsFile.isFile) {
+        propsFile.reader(Charsets.UTF_8).use { load(it) }
+    }
+}
+
+fun resolveSigningProp(propName: String): String? {
+    return (project.findProperty(propName) as? String)?.takeIf { it.isNotBlank() }
+        ?: keystoreProps.getProperty(propName)?.takeIf { it.isNotBlank() }
 }
 
 android {
@@ -29,9 +43,33 @@ android {
         }
     }
 
+    val releaseStorePath = resolveSigningProp("storeFile")
+    val releaseStorePassword = resolveSigningProp("storePassword")
+    val releaseKeyAlias = resolveSigningProp("keyAlias")
+    val releaseKeyPassword = resolveSigningProp("keyPassword")
+    val hasReleaseSigning = !releaseStorePath.isNullOrBlank() &&
+        !releaseStorePassword.isNullOrBlank() &&
+        !releaseKeyAlias.isNullOrBlank() &&
+        !releaseKeyPassword.isNullOrBlank() &&
+        file(releaseStorePath).isFile
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("dhaohao") {
+                storeFile = file(releaseStorePath!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("dhaohao")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
