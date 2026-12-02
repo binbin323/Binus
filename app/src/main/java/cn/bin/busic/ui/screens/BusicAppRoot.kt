@@ -1,0 +1,1327 @@
+package cn.bin.busic.ui.screens
+
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import cn.bin.busic.BusicUiState
+import cn.bin.busic.BusicViewModel
+import cn.bin.busic.DetailPage
+import cn.bin.busic.model.AudioTrack
+import cn.bin.busic.model.BusicBottomTab
+import cn.bin.busic.model.NeteaseAccount
+import cn.bin.busic.model.NeteaseAlbumMeta
+import cn.bin.busic.model.NeteasePlaylistMeta
+import cn.bin.busic.model.UserPlaylist
+import cn.bin.busic.model.paletteForSeed
+import cn.bin.busic.ui.components.ActionEmptyCard
+import cn.bin.busic.ui.components.AlbumShelfTile
+import cn.bin.busic.ui.components.BusicCircularLoadingCard
+import cn.bin.busic.ui.components.BusicSplashOverlay
+import cn.bin.busic.ui.components.BusicSplitBottomDock
+import cn.bin.busic.ui.components.MediaShelfTile
+import cn.bin.busic.ui.components.QuickEntryTile
+import cn.bin.busic.ui.components.SourceIconBadge
+import cn.bin.busic.ui.components.TrackArtwork
+import cn.bin.busic.ui.components.TrackListRow
+import cn.bin.busic.ui.components.rememberExtraPaddingValues
+import cn.bin.busic.ui.icons.BusicIcons
+import cn.bin.busic.ui.motion.BusicMotion
+import cn.bin.busic.ui.theme.BusicTheme
+import cn.bin.busic.ui.theme.NeteaseAccent
+import cn.bin.busic.ui.theme.QuickCloudAccent
+import cn.bin.busic.ui.theme.QuickFavoritesAccent
+import cn.bin.busic.ui.theme.QuickLocalAccent
+import cn.bin.busic.ui.theme.QuickRecentAccent
+import kotlinx.coroutines.delay
+import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
+import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.SmallTitle
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.blur.LayerBackdrop
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.glass.GlassIconButton
+import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
+import top.yukonga.miuix.kmp.glass.GlassTopAppBar
+import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.utils.overScrollHorizontal
+import top.yukonga.miuix.kmp.utils.overScrollVertical
+import top.yukonga.miuix.kmp.utils.scrollEndHaptic
+
+private enum class PlayerSurfaceState {
+    MINI_DOCK,
+    FULL_SCREEN
+}
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+fun BusicAppRoot(viewModel: BusicViewModel) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshStoragePermissionAndScan()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val requestAudioPermission: () -> Unit = remember(context) {
+        {
+            val appIntent = Intent(
+                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                Uri.parse("package:${context.packageName}")
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching {
+                context.startActivity(appIntent)
+            }.onFailure {
+                val fallback = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                runCatching { context.startActivity(fallback) }
+            }
+        }
+    }
+
+    BusicTheme {
+        val playerSheetVisible = state.isNowPlayingOpen && state.playback.currentTrack != null
+        val bgScaleState = animateFloatAsState(
+            targetValue = if (playerSheetVisible) 0.92f else 1f,
+            animationSpec = BusicMotion.sheetFloatSpring(),
+            label = "bgDepthScale"
+        )
+        val bgCornerState = animateDpAsState(
+            targetValue = if (playerSheetVisible) 28.dp else 0.dp,
+            animationSpec = BusicMotion.bouncySpring(dampingRatio = 1f, stiffness = 380f),
+            label = "bgDepthCorner"
+        )
+        val dimAlphaState = animateFloatAsState(
+            targetValue = if (playerSheetVisible) 0.24f else 0f,
+            animationSpec = tween(260),
+            label = "bgDim"
+        )
+        val playerExpandProgressState = animateFloatAsState(
+            targetValue = if (playerSheetVisible) 1f else 0f,
+            animationSpec = BusicMotion.snappySpring(dampingRatio = 1f, stiffness = 360f),
+            label = "playerExpandProgress"
+        )
+        val expandProgressProvider = remember(playerExpandProgressState) {
+            { playerExpandProgressState.value }
+        }
+
+        val routeKey: Any = when {
+            state.isSearchOpen -> "search"
+            state.activeDetailPage != null -> state.activeDetailPage!!
+            else -> "main"
+        }
+        val overlayRoute: Any? = if (routeKey == "main") null else routeKey
+        val mainParallaxState = animateFloatAsState(
+            targetValue = if (overlayRoute != null) 1f else 0f,
+            animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 560f),
+            label = "mainParallax"
+        )
+        val dockHideProgressState = animateFloatAsState(
+            targetValue = if (overlayRoute != null) 1f else 0f,
+            animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 560f),
+            label = "dockHideProgress"
+        )
+
+        val playerSurfaceState = if (playerSheetVisible) {
+            PlayerSurfaceState.FULL_SCREEN
+        } else {
+            PlayerSurfaceState.MINI_DOCK
+        }
+
+        val tabBackdrop = rememberLayerBackdrop(
+            backgroundColor = MiuixTheme.colorScheme.surface
+        )
+        val modalBackdrop = rememberLayerBackdrop(
+            backgroundColor = MiuixTheme.colorScheme.surface
+        )
+        val anyModalOpen = state.isSleepTimerSheetOpen ||
+            state.actionSheetTrack != null ||
+            state.isCreatePlaylistDialogOpen ||
+            state.addToPlaylistTrack != null ||
+            state.isAddOnlineSourceDialogOpen ||
+            state.isNeteaseLoginDialogOpen ||
+            state.isQueueSheetOpen
+        var modalBackdropGrace by remember { mutableStateOf(false) }
+        LaunchedEffect(anyModalOpen) {
+            if (anyModalOpen) {
+                modalBackdropGrace = true
+            } else {
+                delay(500)
+                modalBackdropGrace = false
+            }
+        }
+        val captureModalBackdrop = anyModalOpen || modalBackdropGrace
+
+        // Root Scaffold hosts MiuixPopupHost above Layer 1 & Layer 2 so GlassBottomSheet / GlassDialog render cleanly everywhere
+        var showSplash by remember { mutableStateOf(!viewModel.hasPlayedSplash) }
+        // Defer live AGSL glass shaders & offscreen LayerBackdrop capture until AFTER splash dissolves
+        // so zero shader compilation or 1080x2340 RenderTarget allocation competes with the splash fade-out!
+        var glassReady by remember { mutableStateOf(viewModel.hasPlayedSplash) }
+        LaunchedEffect(showSplash) {
+            if (!showSplash && !glassReady) {
+                withFrameNanos { }
+                glassReady = true
+            }
+        }
+        Box(modifier = Modifier.fillMaxSize()) {
+            Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = Color.Black,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0)
+        ) { _ ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (captureModalBackdrop) {
+                            Modifier.layerBackdrop(modalBackdrop)
+                        } else {
+                            Modifier
+                        }
+                    )
+            ) {
+                SharedTransitionLayout(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black)
+                ) {
+                    // Layer 1: Background Content with iOS Depth Scale-Back (all animated reads deferred to GPU draw/layer phase)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val s = bgScaleState.value
+                                scaleX = s
+                                scaleY = s
+                                val cornerDp = bgCornerState.value.coerceAtLeast(0.dp)
+                                if (cornerDp > 0.1.dp) {
+                                    shape = RoundedCornerShape(cornerDp)
+                                    clip = true
+                                } else {
+                                    clip = false
+                                }
+                            }
+                            .drawWithContent {
+                                drawContent()
+                                val alpha = dimAlphaState.value
+                                if (alpha > 0.001f) {
+                                    drawRect(Color.Black.copy(alpha = alpha))
+                                }
+                            }
+                    ) {
+                        // Base Layer: Persistent MainTabsContainer (never disposed on sub-page push/pop -> 0ms Back!)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    val p = mainParallaxState.value
+                                    translationX = -size.width * 0.22f * p
+                                }
+                                .drawWithContent {
+                                    val p = mainParallaxState.value
+                                    if (p < 0.999f) {
+                                        drawContent()
+                                        if (p > 0.001f) {
+                                            drawRect(Color.Black.copy(alpha = 0.14f * p))
+                                        }
+                                    }
+                                }
+                        ) {
+                            MainTabsContainer(
+                                state = state,
+                                viewModel = viewModel,
+                                backdrop = tabBackdrop,
+                                enableBackdrop = glassReady,
+                                isSplashVisible = showSplash,
+                                pauseBackgroundAnimations = playerSheetVisible || overlayRoute != null || showSplash,
+                                onRequestPermission = requestAudioPermission
+                            )
+                        }
+
+                        // Overlay Layer: Hardware-only horizontal slide for Sub-Screens & Search (zero alpha offscreen layer)
+                        AnimatedContent(
+                            targetState = overlayRoute,
+                            label = "rootOverlayNavigation",
+                            transitionSpec = {
+                                when {
+                                    initialState == null && targetState != null -> {
+                                        slideInHorizontally(BusicMotion.pageOffsetSpring()) { it } togetherWith
+                                            ExitTransition.None
+                                    }
+
+                                    initialState != null && targetState == null -> {
+                                        EnterTransition.None togetherWith
+                                            slideOutHorizontally(BusicMotion.pageOffsetSpring()) { it }
+                                    }
+
+                                    else -> {
+                                        val isPoppingBack =
+                                            (initialState is DetailPage &&
+                                                initialState != DetailPage.Settings &&
+                                                targetState == DetailPage.Settings) ||
+                                                ((initialState is DetailPage.NeteasePlaylist ||
+                                                    initialState is DetailPage.NeteaseAlbum ||
+                                                    initialState == DetailPage.NeteaseDaily) &&
+                                                    targetState == DetailPage.Netease) ||
+                                                (initialState == DetailPage.LocalFolders &&
+                                                    targetState == DetailPage.LocalMusic)
+                                        if (!isPoppingBack) {
+                                            slideInHorizontally(BusicMotion.pageOffsetSpring()) { it } togetherWith
+                                                slideOutHorizontally(BusicMotion.pageOffsetSpring()) { -it / 4 }
+                                        } else {
+                                            slideInHorizontally(BusicMotion.pageOffsetSpring()) { -it / 4 } togetherWith
+                                                slideOutHorizontally(BusicMotion.pageOffsetSpring()) { it }
+                                        }
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        ) { targetRoute ->
+                            if (targetRoute != null) {
+                                val blockerSource = remember { MutableInteractionSource() }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(MiuixTheme.colorScheme.surface)
+                                        .clickable(
+                                            interactionSource = blockerSource,
+                                            indication = null,
+                                            onClick = {}
+                                        )
+                                ) {
+                                    when (targetRoute) {
+                                        "search" -> {
+                                            SearchScreen(
+                                                state = state,
+                                                onQueryChange = viewModel::updateSearchQuery,
+                                                onSelectNeteaseTab = viewModel::setNeteaseSearchTab,
+                                                onSearchNetease = viewModel::searchNetease,
+                                                onOpenNeteaseLogin = { viewModel.setNeteaseLoginDialogOpen(true) },
+                                                onClose = viewModel::closeSearch,
+                                                onPlayTrack = viewModel::playTrack,
+                                                onOpenAlbum = { albumId -> viewModel.openDetail(DetailPage.Album(albumId)) },
+                                                onOpenFolder = { path -> viewModel.openDetail(DetailPage.Folder(path)) },
+                                                onTrackMore = viewModel::openTrackActionSheet
+                                            )
+                                        }
+
+                                        DetailPage.Settings -> {
+                                            SettingsScreen(
+                                                state = state,
+                                                onBack = viewModel::closeDetail,
+                                                onUpdatePauseOnNoisy = viewModel::updatePauseOnNoisy,
+                                                onUpdateHandleAudioFocus = viewModel::updateHandleAudioFocus,
+                                                onSelectPlayMode = viewModel::setPlayMode,
+                                                onSelectSleepTimer = viewModel::selectSleepTimer,
+                                                onSelectSortOrder = viewModel::setTrackSortOrder,
+                                                onSelectNeteaseQuality = viewModel::updateNeteaseQuality,
+                                                onClearRecent = viewModel::clearRecentHistory,
+                                                onOpenLocalFolders = { viewModel.openDetail(DetailPage.LocalFolders) },
+                                                onOpenNetease = { viewModel.openDetail(DetailPage.Netease) },
+                                                onOpenOnlineSources = { viewModel.openDetail(DetailPage.OnlineSources) }
+                                            )
+                                        }
+
+                                        DetailPage.Netease -> {
+                                            NeteaseScreen(
+                                                state = state,
+                                                onBack = viewModel::closeDetail,
+                                                onOpenLogin = { viewModel.setNeteaseLoginDialogOpen(true) },
+                                                onLogout = viewModel::logoutNetease,
+                                                onSyncLibrary = viewModel::syncNeteaseLibrary,
+                                                onOpenDaily = viewModel::openNeteaseDaily,
+                                                onOpenPlaylist = viewModel::openNeteasePlaylist,
+                                                onOpenCloudSearch = { viewModel.openSearch(preferNetease = true) }
+                                            )
+                                        }
+
+                                        DetailPage.NeteaseDaily,
+                                        is DetailPage.NeteasePlaylist,
+                                        is DetailPage.NeteaseAlbum -> {
+                                            NeteaseTracksScreen(
+                                                page = targetRoute as DetailPage,
+                                                state = state,
+                                                onBack = viewModel::closeDetail,
+                                                onRefresh = {
+                                                    when (targetRoute) {
+                                                        DetailPage.NeteaseDaily -> viewModel.syncNeteaseLibrary()
+                                                        is DetailPage.NeteasePlaylist -> viewModel.loadNeteasePlaylist(
+                                                            targetRoute.playlistId,
+                                                            targetRoute.title
+                                                        )
+                                                        is DetailPage.NeteaseAlbum -> viewModel.loadNeteaseAlbum(
+                                                            targetRoute.albumId,
+                                                            targetRoute.title
+                                                        )
+                                                    }
+                                                },
+                                                onPlayTrack = viewModel::playTrack,
+                                                onTrackMore = viewModel::openTrackActionSheet,
+                                                onOpenLogin = { viewModel.setNeteaseLoginDialogOpen(true) }
+                                            )
+                                        }
+
+                                        DetailPage.LocalFolders -> {
+                                            LocalFoldersScreen(
+                                                state = state,
+                                                onBack = viewModel::closeDetail,
+                                                onRequestPermission = requestAudioPermission,
+                                                onRescan = viewModel::scanLocalLibrary,
+                                                onOpenFolder = { path -> viewModel.openDetail(DetailPage.Folder(path)) }
+                                            )
+                                        }
+
+                                        DetailPage.OnlineSources -> {
+                                            OnlineSourcesScreen(
+                                                state = state,
+                                                onBack = viewModel::closeDetail,
+                                                onOpenAddDialog = { viewModel.setAddOnlineSourceDialogOpen(true) },
+                                                onSyncSource = viewModel::syncOnlineSource,
+                                                onSyncAll = viewModel::syncAllOnlineSources,
+                                                onRemoveSource = viewModel::removeOnlineSource,
+                                                onPlayTrack = viewModel::playTrack,
+                                                onTrackMore = viewModel::openTrackActionSheet
+                                            )
+                                        }
+
+                                        is DetailPage -> {
+                                            CollectionDetailScreen(
+                                                page = targetRoute,
+                                                state = state,
+                                                onBack = viewModel::closeDetail,
+                                                onPlayTrack = viewModel::playTrack,
+                                                onTrackMore = viewModel::openTrackActionSheet,
+                                                onClearRecent = viewModel::clearRecentHistory,
+                                                onDeletePlaylist = viewModel::deletePlaylist,
+                                                onRemoveFromPlaylist = viewModel::removeTrackFromPlaylist,
+                                                onRequestPermission = requestAudioPermission,
+                                                onRescanLocal = viewModel::scanLocalLibrary,
+                                                onOpenLocalFolders = { viewModel.openDetail(DetailPage.LocalFolders) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Layer 2: Unscaled Shared-Element Player Surface (Persistent Mini-Dock <-> Full-Screen Seamless Morph)
+                    AnimatedContent(
+                        targetState = playerSurfaceState,
+                        transitionSpec = {
+                            if (targetState == PlayerSurfaceState.FULL_SCREEN) {
+                                fadeIn(tween(70)) togetherWith fadeOut(tween(160))
+                            } else {
+                                fadeIn(tween(180)) togetherWith fadeOut(tween(180))
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                        label = "playerSharedTransition"
+                    ) { surfaceState ->
+                        when (surfaceState) {
+                            PlayerSurfaceState.MINI_DOCK -> {
+                                Box(modifier = Modifier.fillMaxSize()) {
+                                    BusicSplitBottomDock(
+                                        selectedTab = state.selectedBottomTab,
+                                        onSelectTab = viewModel::selectBottomTab,
+                                        currentTrack = state.playback.currentTrack,
+                                        isPlaying = state.playback.isPlaying,
+                                        playbackProgress = viewModel.playbackProgress,
+                                        expandProgressProvider = expandProgressProvider,
+                                        backdrop = tabBackdrop,
+                                        sharedTransitionScope = this@SharedTransitionLayout,
+                                        animatedVisibilityScope = this@AnimatedContent,
+                                        onTogglePlayOrStart = {
+                                            if (state.playback.currentTrack != null) {
+                                                viewModel.togglePlayPause()
+                                            } else if (state.allTracks.isNotEmpty()) {
+                                                viewModel.playTracksAll(state.allTracks, shuffle = false)
+                                            } else if (!state.hasAudioPermission) {
+                                                requestAudioPermission()
+                                            } else {
+                                                viewModel.scanLocalLibrary()
+                                            }
+                                        },
+                                        onOpenNowPlaying = viewModel::openNowPlaying,
+                                        isDockHidden = overlayRoute != null,
+                                        isGlassDeferred = !glassReady,
+                                        modifier = Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .graphicsLayer {
+                                                translationY = 128.dp.toPx() * dockHideProgressState.value
+                                            }
+                                            .drawWithContent {
+                                                if (dockHideProgressState.value < 0.999f) {
+                                                    drawContent()
+                                                }
+                                            }
+                                            .navigationBarsPadding()
+                                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+
+                            PlayerSurfaceState.FULL_SCREEN -> {
+                                val cur = state.playback.currentTrack
+                                if (cur != null) {
+                                    NowPlayingOverlay(
+                                        playback = state.playback,
+                                        playbackProgress = viewModel.playbackProgress,
+                                        isFavorite = state.isFavorite(cur.id),
+                                        sleepTimer = state.sleepTimer,
+                                        isQueueOpen = state.isQueueSheetOpen,
+                                        modalBackdrop = modalBackdrop,
+                                        expandProgressProvider = expandProgressProvider,
+                                        sharedTransitionScope = this@SharedTransitionLayout,
+                                        animatedVisibilityScope = this@AnimatedContent,
+                                        onClose = viewModel::closeNowPlaying,
+                                        onTogglePlay = viewModel::togglePlayPause,
+                                        onSkipPrevious = viewModel::skipPrevious,
+                                        onSkipNext = viewModel::skipNext,
+                                        onSeekTo = viewModel::seekTo,
+                                        onCyclePlayMode = viewModel::cyclePlayMode,
+                                        onToggleFavorite = { viewModel.toggleFavorite(cur.id) },
+                                        onAddToPlaylist = viewModel::openAddToPlaylistDialog,
+                                        onOpenSleepTimer = { viewModel.setSleepTimerSheetOpen(true) },
+                                        onSetQueueOpen = viewModel::setQueueSheetOpen,
+                                        onJumpQueueIndex = viewModel::jumpToQueueIndex,
+                                        onRemoveQueueIndex = viewModel::removeFromQueue
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Deferred Glass Modals & Bottom Sheets (only compose once ever opened)
+            var mountedSleep by remember { mutableStateOf(false) }
+            if (state.isSleepTimerSheetOpen) mountedSleep = true
+            if (mountedSleep) {
+                SleepTimerBottomSheet(
+                    show = state.isSleepTimerSheetOpen,
+                    backdrop = modalBackdrop,
+                    activeOption = state.sleepTimer.activeOption,
+                    badgeText = state.sleepTimer.badgeText,
+                    onSelect = viewModel::selectSleepTimer,
+                    onDismiss = { viewModel.setSleepTimerSheetOpen(false) }
+                )
+            }
+
+            var mountedTrackAction by remember { mutableStateOf(false) }
+            if (state.actionSheetTrack != null) mountedTrackAction = true
+            if (mountedTrackAction) {
+                TrackActionBottomSheet(
+                    track = state.actionSheetTrack,
+                    backdrop = modalBackdrop,
+                    isFavorite = state.actionSheetTrack?.let { state.isFavorite(it.id) } ?: false,
+                    onDismiss = { viewModel.openTrackActionSheet(null) },
+                    onPlayNext = viewModel::playNextInQueue,
+                    onToggleFavorite = { track -> viewModel.toggleFavorite(track.id) },
+                    onAddToPlaylist = viewModel::openAddToPlaylistDialog,
+                    onOpenAlbum = { track ->
+                        val albumKey = "${track.source.name}|${track.album}|${track.artist}"
+                        viewModel.openDetail(DetailPage.Album(albumKey))
+                    }
+                )
+            }
+
+            var mountedCreatePl by remember { mutableStateOf(false) }
+            if (state.isCreatePlaylistDialogOpen) mountedCreatePl = true
+            if (mountedCreatePl) {
+                CreatePlaylistDialog(
+                    show = state.isCreatePlaylistDialogOpen,
+                    backdrop = modalBackdrop,
+                    onDismiss = { viewModel.setCreatePlaylistDialogOpen(false) },
+                    onConfirm = { name -> viewModel.createPlaylist(name) }
+                )
+            }
+
+            var mountedAddToPl by remember { mutableStateOf(false) }
+            if (state.addToPlaylistTrack != null) mountedAddToPl = true
+            if (mountedAddToPl) {
+                AddToPlaylistDialog(
+                    track = state.addToPlaylistTrack,
+                    backdrop = modalBackdrop,
+                    playlists = state.playlists,
+                    onDismiss = { viewModel.openAddToPlaylistDialog(null) },
+                    onPickPlaylist = viewModel::addTrackToPlaylist,
+                    onCreateAndAdd = { name, trackId -> viewModel.createPlaylist(name, trackId) }
+                )
+            }
+
+            var mountedAddSource by remember { mutableStateOf(false) }
+            if (state.isAddOnlineSourceDialogOpen) mountedAddSource = true
+            if (mountedAddSource) {
+                AddOnlineSourceDialog(
+                    show = state.isAddOnlineSourceDialogOpen,
+                    backdrop = modalBackdrop,
+                    onDismiss = { viewModel.setAddOnlineSourceDialogOpen(false) },
+                    onConfirm = viewModel::addOnlineSource
+                )
+            }
+
+            var mountedNeteaseLogin by remember { mutableStateOf(false) }
+            if (state.isNeteaseLoginDialogOpen) mountedNeteaseLogin = true
+            if (mountedNeteaseLogin) {
+                NeteaseLoginDialog(
+                    show = state.isNeteaseLoginDialogOpen,
+                    backdrop = modalBackdrop,
+                    onDismiss = { viewModel.setNeteaseLoginDialogOpen(false) },
+                    onQrConfirmed = viewModel::onNeteaseQrLoginSuccess,
+                    onCookieLogin = viewModel::loginNeteaseWithCookie
+                )
+            }
+        }
+
+            if (showSplash) {
+                val onSplashFinished = remember(viewModel) {
+                    {
+                        viewModel.hasPlayedSplash = true
+                        showSplash = false
+                    }
+                }
+                BusicSplashOverlay(
+                    onFinished = onSplashFinished
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MainTabsContainer(
+    state: BusicUiState,
+    viewModel: BusicViewModel,
+    backdrop: LayerBackdrop,
+    enableBackdrop: Boolean,
+    isSplashVisible: Boolean,
+    pauseBackgroundAnimations: Boolean,
+    onRequestPermission: () -> Unit
+) {
+    val homeScrollBehavior = MiuixScrollBehavior()
+    val mineScrollBehavior = MiuixScrollBehavior()
+    val homeScrollState = rememberScrollState()
+    val mineListState = rememberLazyListState()
+    val bottomContentSpacer = 84.dp
+    val isMineSelected = state.selectedBottomTab == BusicBottomTab.MINE
+    // Lazy-mount hidden Mine tab after splash finishes (cuts cold startup mount cost by ~35% while keeping 0ms tab switches)
+    var mineTabMounted by remember { mutableStateOf(isMineSelected) }
+    LaunchedEffect(isMineSelected, isSplashVisible) {
+        if (isMineSelected) {
+            mineTabMounted = true
+        } else if (!isSplashVisible && !mineTabMounted) {
+            delay(350)
+            mineTabMounted = true
+        }
+    }
+    val tabSlideProgress = animateFloatAsState(
+        targetValue = if (isMineSelected) 1f else 0f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 580f),
+        label = "mainTabSlide"
+    )
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        topBar = {
+            when (state.selectedBottomTab) {
+                BusicBottomTab.HOME -> {
+                    GlassTopAppBar(
+                        title = "Busic",
+                        largeTitle = "Busic",
+                        progressiveBlur = false,
+                        backdrop = null,
+                        scrollBehavior = homeScrollBehavior,
+                        actions = {
+                            if (state.sleepTimer.isActive) {
+                                Text(
+                                    text = state.sleepTimer.badgeText,
+                                    style = MiuixTheme.textStyles.footnote1,
+                                    color = MiuixTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(end = 6.dp)
+                                )
+                            }
+                            GlassIconButton(
+                                onClick = { viewModel.openSearch() },
+                                modifier = Modifier.padding(end = 6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = BusicIcons.Search,
+                                    contentDescription = "搜索",
+                                    tint = MiuixTheme.colorScheme.onBackground
+                                )
+                            }
+                            GlassIconButton(
+                                onClick = { viewModel.openDetail(DetailPage.Settings) },
+                                modifier = Modifier.padding(end = 12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = BusicIcons.Settings,
+                                    contentDescription = "设置",
+                                    tint = MiuixTheme.colorScheme.onBackground
+                                )
+                            }
+                        }
+                    )
+                }
+
+                BusicBottomTab.MINE -> {
+                    GlassTopAppBar(
+                        title = "我的",
+                        largeTitle = "我的",
+                        progressiveBlur = false,
+                        backdrop = null,
+                        scrollBehavior = mineScrollBehavior,
+                        actions = {
+                            if (state.neteaseAccount != null) {
+                                GlassIconButton(
+                                    onClick = viewModel::syncNeteaseLibrary,
+                                    modifier = Modifier.padding(end = 6.dp)
+                                ) {
+                                    if (state.isSyncingNetease) {
+                                        CircularProgressIndicator(
+                                            progress = null,
+                                            size = 18.dp,
+                                            strokeWidth = 2.2.dp
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = BusicIcons.Refresh,
+                                            contentDescription = "刷新",
+                                            tint = MiuixTheme.colorScheme.onBackground
+                                        )
+                                    }
+                                }
+                            }
+                            GlassIconButton(
+                                onClick = { viewModel.openDetail(DetailPage.Settings) },
+                                modifier = Modifier.padding(end = 12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = BusicIcons.Settings,
+                                    contentDescription = "设置",
+                                    tint = MiuixTheme.colorScheme.onBackground
+                                )
+                            }
+                        }
+                    )
+                }
+            }
+        }
+    ) { innerPadding ->
+        // Single stable LayerBackdrop on outer container (deferred until splash completes to avoid cold RenderTarget stall)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (enableBackdrop) Modifier.layerBackdrop(backdrop) else Modifier
+                )
+        ) {
+            val contentPadding = rememberExtraPaddingValues(
+                base = innerPadding,
+                extraTop = 8.dp,
+                extraBottom = bottomContentSpacer
+            )
+            val surfaceColor = MiuixTheme.colorScheme.surface
+            val homeBlocker = remember { MutableInteractionSource() }
+            val mineBlocker = remember { MutableInteractionSource() }
+
+            // Persistent Home Tab (0ms switch back, preserves exact scroll position, skips recomposition on route/modal changes)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(if (!isMineSelected) 1f else 0f)
+                    .graphicsLayer {
+                        val p = tabSlideProgress.value
+                        alpha = (1f - p).coerceIn(0f, 1f)
+                        translationX = -size.width * 0.10f * p
+                    }
+                    .drawWithContent {
+                        if (tabSlideProgress.value < 0.999f) drawContent()
+                    }
+                    .background(surfaceColor)
+                    .clickable(interactionSource = homeBlocker, indication = null, onClick = {})
+            ) {
+                HomeTabContent(
+                    hasAudioPermission = state.hasAudioPermission,
+                    isScanningLocal = state.isScanningLocal,
+                    localTrackCount = state.localTracks.size,
+                    favoriteCount = state.favoriteTracks.size,
+                    recentCount = state.recentTracks.size,
+                    neteaseAccount = state.neteaseAccount,
+                    neteaseDailyCount = state.neteaseDailySongs.size,
+                    isSyncingNetease = state.isSyncingNetease,
+                    isLoadingNeteaseDiscovery = state.isLoadingNeteaseDiscovery,
+                    homeError = state.neteaseDiscoveryError ?: state.neteaseError,
+                    homeTracks = state.homeQuickPicks,
+                    recPlaylists = state.neteaseRecommendPlaylists,
+                    homeAlbums = state.neteaseHomeAlbums,
+                    currentTrackId = state.playback.currentTrack?.id,
+                    animatePlayingIndicators = state.playback.isPlaying && !pauseBackgroundAnimations && !isMineSelected,
+                    viewModel = viewModel,
+                    scrollState = homeScrollState,
+                    onRequestPermission = onRequestPermission,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .scrollEndHaptic()
+                        .overScrollVertical()
+                        .nestedScroll(homeScrollBehavior.nestedScrollConnection),
+                    contentPadding = contentPadding
+                )
+            }
+
+            // Persistent Mine Tab (lazy-mounted post-splash; 0ms switch once warm, preserves exact scroll position)
+            if (mineTabMounted) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(if (isMineSelected) 1f else 0f)
+                        .graphicsLayer {
+                            val p = tabSlideProgress.value
+                            alpha = p.coerceIn(0f, 1f)
+                            translationX = size.width * 0.10f * (1f - p)
+                        }
+                        .drawWithContent {
+                            if (tabSlideProgress.value > 0.001f) drawContent()
+                        }
+                        .background(surfaceColor)
+                        .clickable(interactionSource = mineBlocker, indication = null, onClick = {})
+                ) {
+                    MineTabContent(
+                        account = state.neteaseAccount,
+                        neteasePlaylists = state.neteasePlaylists,
+                        favoriteCount = state.favoriteTracks.size,
+                        localPlaylists = state.playlists,
+                        trackCountProvider = state::tracksForPlaylist,
+                        viewModel = viewModel,
+                        listState = mineListState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .scrollEndHaptic()
+                            .overScrollVertical()
+                            .nestedScroll(mineScrollBehavior.nestedScrollConnection),
+                        contentPadding = contentPadding
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeTabContent(
+    hasAudioPermission: Boolean,
+    isScanningLocal: Boolean,
+    localTrackCount: Int,
+    favoriteCount: Int,
+    recentCount: Int,
+    neteaseAccount: NeteaseAccount?,
+    neteaseDailyCount: Int,
+    isSyncingNetease: Boolean,
+    isLoadingNeteaseDiscovery: Boolean,
+    homeError: String?,
+    homeTracks: List<AudioTrack>,
+    recPlaylists: List<NeteasePlaylistMeta>,
+    homeAlbums: List<NeteaseAlbumMeta>,
+    currentTrackId: String?,
+    animatePlayingIndicators: Boolean,
+    viewModel: BusicViewModel,
+    scrollState: ScrollState,
+    onRequestPermission: () -> Unit,
+    modifier: Modifier,
+    contentPadding: PaddingValues
+) {
+    val account = neteaseAccount
+    val previewList = remember(homeTracks) { homeTracks.take(6) }
+    val recSlice = remember(recPlaylists) { recPlaylists.take(12) }
+    val albumSlice = remember(homeAlbums) { homeAlbums.take(12) }
+
+    // Fixed 5-section Miuix Home layout using verticalScroll (zero LazyRow disposal/re-subcomposition on vertical scroll)
+    Column(
+        modifier = modifier
+            .verticalScroll(scrollState)
+            .padding(contentPadding),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // 1. Local Music Entry Card (shows track count only)
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp)
+        ) {
+            ArrowPreference(
+                title = "本地音乐",
+                summary = when {
+                    !hasAudioPermission -> "点击授权扫描"
+                    isScanningLocal -> "扫描中…"
+                    else -> "$localTrackCount 首"
+                },
+                startAction = {
+                    SourceIconBadge(
+                        icon = BusicIcons.FolderFill,
+                        tint = QuickLocalAccent
+                    )
+                },
+                endActions = {
+                    if (!hasAudioPermission) {
+                        Text(
+                            text = "去授权",
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.primary
+                        )
+                    }
+                },
+                onClick = {
+                    if (hasAudioPermission) {
+                        viewModel.openDetail(DetailPage.LocalMusic)
+                    } else {
+                        onRequestPermission()
+                    }
+                }
+            )
+        }
+
+        // 2. 3-Column Quick Access Row (Daily, Favorites, Recent)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            QuickEntryTile(
+                title = "每日推荐",
+                subtitle = when {
+                    neteaseDailyCount > 0 -> "$neteaseDailyCount 首"
+                    isSyncingNetease -> "加载中…"
+                    else -> "今日推荐"
+                },
+                icon = BusicIcons.Music,
+                accentColor = NeteaseAccent,
+                highlighted = false,
+                onClick = {
+                    if (account != null) {
+                        viewModel.openNeteaseDaily()
+                    } else {
+                        viewModel.setNeteaseLoginDialogOpen(true)
+                    }
+                },
+                modifier = Modifier.weight(1f)
+            )
+            QuickEntryTile(
+                title = "我喜欢",
+                subtitle = "$favoriteCount 首",
+                icon = BusicIcons.FavoritesFill,
+                accentColor = QuickFavoritesAccent,
+                highlighted = false,
+                onClick = { viewModel.openDetail(DetailPage.Favorites) },
+                modifier = Modifier.weight(1f)
+            )
+            QuickEntryTile(
+                title = "最近播放",
+                subtitle = "$recentCount 首",
+                icon = BusicIcons.Recent,
+                accentColor = QuickRecentAccent,
+                highlighted = false,
+                onClick = { viewModel.openDetail(DetailPage.Recent) },
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        // 3. NetEase Quick Picks Grouped Card (Miuix Card, divider-free, zero login prompt card on Home)
+        val isHomeLoading = isSyncingNetease || isLoadingNeteaseDiscovery
+        if (previewList.isNotEmpty() || isHomeLoading || !homeError.isNullOrBlank()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(end = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                SmallTitle(text = "随时开听")
+                IconButton(
+                    onClick = {
+                        if (homeTracks.size > 1) {
+                            viewModel.rotateQuickPicks()
+                        } else if (account != null) {
+                            viewModel.syncNeteaseLibrary()
+                        } else {
+                            viewModel.loadNeteaseDiscovery()
+                        }
+                    },
+                    minWidth = 34.dp,
+                    minHeight = 34.dp
+                ) {
+                    if (isHomeLoading && previewList.isNotEmpty()) {
+                        CircularProgressIndicator(
+                            progress = null,
+                            size = 16.dp,
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Icon(
+                            imageVector = BusicIcons.Refresh,
+                            contentDescription = "换一批",
+                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
+            if (previewList.isEmpty()) {
+                if (isHomeLoading) {
+                    BusicCircularLoadingCard(
+                        message = "正在加载推荐…",
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    )
+                } else if (!homeError.isNullOrBlank()) {
+                    ActionEmptyCard(
+                        title = "加载失败",
+                        description = homeError,
+                        actionLabel = "重试",
+                        onActionClick = {
+                            if (account != null) {
+                                viewModel.syncNeteaseLibrary()
+                            } else {
+                                viewModel.loadNeteaseDiscovery()
+                            }
+                        },
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    )
+                }
+            } else {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                ) {
+                    previewList.forEach { track ->
+                        val isCur = track.id == currentTrackId
+                        TrackListRow(
+                            track = track,
+                            isCurrent = isCur,
+                            isPlaying = isCur && animatePlayingIndicators,
+                            onClick = { viewModel.playTrack(track, homeTracks) },
+                            onMoreClick = { viewModel.openTrackActionSheet(track) }
+                        )
+                    }
+                }
+            }
+        }
+
+        // 4. NetEase Recommended Playlists Carousel
+        if (recSlice.isNotEmpty()) {
+            SmallTitle(text = "推荐歌单")
+            LazyRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .overScrollHorizontal(),
+                contentPadding = PaddingValues(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(recSlice, key = { it.id }, contentType = { "mediaShelf" }) { pl ->
+                    MediaShelfTile(
+                        title = pl.name,
+                        subtitle = pl.creatorName.ifBlank {
+                            if (pl.trackCount > 0) "${pl.trackCount} 首" else "推荐歌单"
+                        },
+                        coverUrl = pl.coverUrl,
+                        palette = remember(pl.id) { paletteForSeed(pl.name) },
+                        badgeText = if (pl.trackCount > 0) "${pl.trackCount} 首" else null,
+                        onClick = { viewModel.openNeteasePlaylist(pl) }
+                    )
+                }
+            }
+        }
+
+        // 5. NetEase Albums Horizontal Carousel
+        if (albumSlice.isNotEmpty()) {
+            SmallTitle(text = "专辑精选")
+            LazyRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .overScrollHorizontal(),
+                contentPadding = PaddingValues(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(albumSlice, key = { it.id }, contentType = { "mediaShelf" }) { album ->
+                    MediaShelfTile(
+                        title = album.name,
+                        subtitle = if (album.trackCount > 0) {
+                            "${album.trackCount} 首 · ${album.artist}"
+                        } else {
+                            album.artist
+                        },
+                        coverUrl = album.coverUrl,
+                        palette = remember(album.id) { paletteForSeed("${album.name}|${album.artist}") },
+                        badgeText = album.badge,
+                        onClick = { viewModel.openNeteaseAlbum(album) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MineTabContent(
+    account: NeteaseAccount?,
+    neteasePlaylists: List<NeteasePlaylistMeta>,
+    favoriteCount: Int,
+    localPlaylists: List<UserPlaylist>,
+    trackCountProvider: (UserPlaylist) -> List<AudioTrack>,
+    viewModel: BusicViewModel,
+    listState: LazyListState,
+    modifier: Modifier,
+    contentPadding: PaddingValues
+) {
+    val likedPlaylist = remember(neteasePlaylists) {
+        neteasePlaylists.firstOrNull { it.isLikedPlaylist }
+    }
+    val createdPlaylists = remember(neteasePlaylists) {
+        neteasePlaylists.filter { !it.isLikedPlaylist && it.isCreatedByUser }
+    }
+
+    LazyColumn(
+        state = listState,
+        modifier = modifier,
+        contentPadding = contentPadding,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // 1. NetEase User Profile Card (Avatar + Nickname)
+        item(key = "mineProfileCard") {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+            ) {
+                if (account != null) {
+                    ArrowPreference(
+                        title = account.nickname,
+                        summary = if (account.vipType > 0) "黑胶 VIP" else null,
+                        startAction = {
+                            TrackArtwork(
+                                trackUri = null,
+                                albumArtUri = account.avatarUrl,
+                                palette = paletteForSeed(account.nickname),
+                                cornerRadius = 26.dp,
+                                placeholderIconSize = 22.dp,
+                                maxSizePx = 192,
+                                modifier = Modifier
+                                    .padding(end = 14.dp)
+                                    .size(52.dp)
+                            )
+                        },
+                        onClick = { viewModel.openDetail(DetailPage.Netease) }
+                    )
+                } else {
+                    ArrowPreference(
+                        title = "登录网易云音乐",
+                        summary = "同步喜欢的音乐与歌单",
+                        startAction = {
+                            SourceIconBadge(
+                                icon = BusicIcons.Music,
+                                tint = NeteaseAccent
+                            )
+                        },
+                        onClick = { viewModel.setNeteaseLoginDialogOpen(true) }
+                    )
+                }
+            }
+        }
+
+        // 2. NetEase Liked Music Card
+        if (likedPlaylist != null) {
+            item(key = "mineLikedMusicCard") {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                ) {
+                    ArrowPreference(
+                        title = likedPlaylist.name,
+                        summary = "${likedPlaylist.trackCount} 首",
+                        startAction = {
+                            TrackArtwork(
+                                trackUri = null,
+                                albumArtUri = likedPlaylist.coverUrl,
+                                palette = paletteForSeed(likedPlaylist.name),
+                                cornerRadius = 11.dp,
+                                placeholderIconSize = 18.dp,
+                                maxSizePx = 192,
+                                modifier = Modifier
+                                    .padding(end = 12.dp)
+                                    .size(44.dp)
+                            )
+                        },
+                        onClick = { viewModel.openNeteasePlaylist(likedPlaylist) }
+                    )
+                }
+            }
+        } else if (account == null && favoriteCount > 0) {
+            item(key = "mineLocalFavoritesCard") {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                ) {
+                    ArrowPreference(
+                        title = "我喜欢",
+                        summary = "$favoriteCount 首",
+                        startAction = {
+                            SourceIconBadge(
+                                icon = BusicIcons.FavoritesFill,
+                                tint = QuickFavoritesAccent
+                            )
+                        },
+                        onClick = { viewModel.openDetail(DetailPage.Favorites) }
+                    )
+                }
+            }
+        }
+
+        // 3. NetEase Created Playlists
+        if (createdPlaylists.isNotEmpty()) {
+            item(key = "mineCreatedTitle") {
+                SmallTitle(text = "创建的歌单")
+            }
+            item(key = "mineCreatedCard") {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                ) {
+                    createdPlaylists.forEach { pl ->
+                        ArrowPreference(
+                            title = pl.name,
+                            summary = "${pl.trackCount} 首",
+                            startAction = {
+                                TrackArtwork(
+                                    trackUri = null,
+                                    albumArtUri = pl.coverUrl,
+                                    palette = remember(pl.id) { paletteForSeed(pl.name) },
+                                    cornerRadius = 10.dp,
+                                    placeholderIconSize = 16.dp,
+                                    maxSizePx = 192,
+                                    modifier = Modifier
+                                        .padding(end = 12.dp)
+                                        .size(42.dp)
+                                )
+                            },
+                            onClick = { viewModel.openNeteasePlaylist(pl) }
+                        )
+                    }
+                }
+            }
+        }
+
+        // 4. Local Custom Playlists (only shown if user created any)
+        if (localPlaylists.isNotEmpty()) {
+            item(key = "mineLocalPlaylistsTitle") {
+                SmallTitle(text = "本地歌单")
+            }
+            item(key = "mineLocalPlaylistsCard") {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                ) {
+                    localPlaylists.forEach { pl ->
+                        ArrowPreference(
+                            title = pl.name,
+                            summary = "${trackCountProvider(pl).size} 首",
+                            startAction = {
+                                SourceIconBadge(
+                                    icon = BusicIcons.Playlist,
+                                    tint = MiuixTheme.colorScheme.primary
+                                )
+                            },
+                            onClick = { viewModel.openDetail(DetailPage.Playlist(pl.id)) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

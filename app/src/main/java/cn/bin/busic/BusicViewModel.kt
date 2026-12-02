@@ -1,0 +1,1343 @@
+package cn.bin.busic
+
+import android.app.Application
+import android.os.Environment
+import androidx.compose.runtime.Immutable
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import cn.bin.busic.data.BusicPersistence
+import cn.bin.busic.data.LocalAudioScanner
+import cn.bin.busic.data.OnlineSourceFetcher
+import cn.bin.busic.data.PersistedBusicData
+import cn.bin.busic.data.netease.NeteaseClient
+import cn.bin.busic.model.AlbumGroup
+import cn.bin.busic.model.AudioTrack
+import cn.bin.busic.model.BusicBottomTab
+import cn.bin.busic.model.FolderGroup
+import cn.bin.busic.model.LibrarySubTab
+import cn.bin.busic.model.NeteaseAccount
+import cn.bin.busic.model.NeteaseAlbumMeta
+import cn.bin.busic.model.NeteasePlaylistMeta
+import cn.bin.busic.model.NeteaseQuality
+import cn.bin.busic.model.OnlineSourceConfig
+import cn.bin.busic.model.OnlineSourceKind
+import cn.bin.busic.model.PlayMode
+import cn.bin.busic.model.PlaybackSettings
+import cn.bin.busic.model.SleepTimerOption
+import cn.bin.busic.model.SleepTimerState
+import cn.bin.busic.model.TrackSortOrder
+import cn.bin.busic.model.TrackSource
+import cn.bin.busic.model.UserPlaylist
+import cn.bin.busic.playback.BusicPlayerEngine
+import cn.bin.busic.playback.LivePlaybackConfig
+import cn.bin.busic.playback.PlaybackProgress
+import cn.bin.busic.playback.PlaybackSnapshot
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.util.UUID
+
+/**
+ * Executes a suspending network request with automatic retries (default: 1 initial + 2 retries = 3 attempts).
+ * CancellationException is always rethrown immediately.
+ */
+suspend fun <T> executeWithRetry(
+    maxRetries: Int = 2,
+    initialDelayMs: Long = 550L,
+    block: suspend () -> T
+): T {
+    var lastError: Throwable? = null
+    for (attempt in 0..maxRetries) {
+        try {
+            return block()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            lastError = t
+            if (attempt < maxRetries) {
+                delay(initialDelayMs * (attempt + 1))
+            }
+        }
+    }
+    throw lastError ?: IllegalStateException("网络请求失败")
+}
+
+sealed interface DetailPage {
+    data object Favorites : DetailPage
+    data object Recent : DetailPage
+    data object LocalMusic : DetailPage
+    data class Album(val albumId: String) : DetailPage
+    data class Folder(val folderPath: String) : DetailPage
+    data class Playlist(val playlistId: String) : DetailPage
+    data object OnlineSources : DetailPage
+    data object LocalFolders : DetailPage
+    data object Settings : DetailPage
+    data object Netease : DetailPage
+    data object NeteaseDaily : DetailPage
+    data class NeteasePlaylist(val playlistId: Long, val title: String) : DetailPage
+    data class NeteaseAlbum(val albumId: Long, val title: String, val artist: String) : DetailPage
+}
+
+@Immutable
+data class BusicUiState(
+    val hasAudioPermission: Boolean = false,
+    val isScanningLocal: Boolean = false,
+    val isSyncingOnline: Boolean = false,
+    val localTracks: List<AudioTrack> = emptyList(),
+    val onlineTracks: List<AudioTrack> = emptyList(),
+    val onlineSources: List<OnlineSourceConfig> = emptyList(),
+    val favoriteTrackIds: Set<String> = emptySet(),
+    val recentTrackIds: List<String> = emptyList(),
+    val playlists: List<UserPlaylist> = emptyList(),
+    val settings: PlaybackSettings = PlaybackSettings(),
+    val playback: PlaybackSnapshot = PlaybackSnapshot(),
+    val sleepTimer: SleepTimerState = SleepTimerState(),
+    val selectedBottomTab: BusicBottomTab = BusicBottomTab.HOME,
+    val selectedLibrarySubTab: LibrarySubTab = LibrarySubTab.SONGS,
+    val trackSortOrder: TrackSortOrder = TrackSortOrder.DEFAULT,
+    val pickShuffleSeed: Int = 0,
+    val detailBackStack: List<DetailPage> = emptyList(),
+    val isSearchOpen: Boolean = false,
+    val isNeteaseSearchTab: Boolean = false,
+    val searchQuery: String = "",
+    val isNowPlayingOpen: Boolean = false,
+    val isQueueSheetOpen: Boolean = false,
+    val isSleepTimerSheetOpen: Boolean = false,
+    val isCreatePlaylistDialogOpen: Boolean = false,
+    val isAddOnlineSourceDialogOpen: Boolean = false,
+    val actionSheetTrack: AudioTrack? = null,
+    val addToPlaylistTrack: AudioTrack? = null,
+    // NetEase Cloud Music state
+    val neteaseAccount: NeteaseAccount? = null,
+    val neteasePlaylists: List<NeteasePlaylistMeta> = emptyList(),
+    val neteaseDailySongs: List<AudioTrack> = emptyList(),
+    val neteaseLibraryTracks: List<AudioTrack> = emptyList(),
+    val neteaseRecommendPlaylists: List<NeteasePlaylistMeta> = emptyList(),
+    val neteaseHomeAlbums: List<NeteaseAlbumMeta> = emptyList(),
+    val neteasePublicPicks: List<AudioTrack> = emptyList(),
+    val neteasePlaylistTracks: Map<Long, List<AudioTrack>> = emptyMap(),
+    val neteaseAlbumTracks: Map<Long, List<AudioTrack>> = emptyMap(),
+    val neteaseTrackCache: Map<String, AudioTrack> = emptyMap(),
+    val neteaseLikedSongIds: Set<Long> = emptySet(),
+    val isSyncingNetease: Boolean = false,
+    val isLoadingNeteaseDiscovery: Boolean = false,
+    val loadingNeteasePlaylistId: Long? = null,
+    val loadingNeteaseAlbumId: Long? = null,
+    val neteaseError: String? = null,
+    val neteaseDiscoveryError: String? = null,
+    val isNeteaseLoginDialogOpen: Boolean = false,
+    val neteaseSearchResults: List<AudioTrack> = emptyList(),
+    val isSearchingNetease: Boolean = false,
+    val neteaseSearchError: String? = null
+) {
+    val activeDetailPage: DetailPage?
+        get() = detailBackStack.lastOrNull()
+
+    // Unified Library tracks: NetEase cloud library + Local audio + Online sources (deduplicated)
+    val allTracks: List<AudioTrack> by lazy(LazyThreadSafetyMode.NONE) {
+        val seen = HashSet<String>(localTracks.size + neteaseLibraryTracks.size + onlineTracks.size)
+        buildList(localTracks.size + neteaseLibraryTracks.size + onlineTracks.size) {
+            neteaseLibraryTracks.forEach { if (seen.add(it.id)) add(it) }
+            localTracks.forEach { if (seen.add(it.id)) add(it) }
+            onlineTracks.forEach { if (seen.add(it.id)) add(it) }
+        }
+    }
+
+    val trackById: Map<String, AudioTrack> by lazy(LazyThreadSafetyMode.NONE) {
+        buildMap(allTracks.size + neteaseTrackCache.size + neteaseDailySongs.size + neteaseSearchResults.size) {
+            putAll(neteaseTrackCache)
+            neteaseAlbumTracks.values.forEach { list -> list.forEach { put(it.id, it) } }
+            neteasePlaylistTracks.values.forEach { list -> list.forEach { put(it.id, it) } }
+            neteasePublicPicks.forEach { put(it.id, it) }
+            neteaseDailySongs.forEach { put(it.id, it) }
+            neteaseSearchResults.forEach { put(it.id, it) }
+            neteaseLibraryTracks.forEach { put(it.id, it) }
+            onlineTracks.forEach { put(it.id, it) }
+            localTracks.forEach { put(it.id, it) }
+        }
+    }
+
+    val favoriteTracks: List<AudioTrack> by lazy(LazyThreadSafetyMode.NONE) {
+        val map = trackById
+        val orderedIds = LinkedHashSet<String>(favoriteTrackIds.size + neteaseLikedSongIds.size)
+        orderedIds.addAll(favoriteTrackIds)
+        neteaseLikedSongIds.forEach { orderedIds.add("ncm_$it") }
+        orderedIds.mapNotNull { map[it] }
+    }
+
+    fun isFavorite(trackId: String): Boolean {
+        if (trackId in favoriteTrackIds) return true
+        val songId = trackId.removePrefix("ncm_").toLongOrNull()
+        return songId != null && songId in neteaseLikedSongIds
+    }
+
+    val recentTracks: List<AudioTrack> by lazy(LazyThreadSafetyMode.NONE) {
+        val map = trackById
+        recentTrackIds.mapNotNull { map[it] }
+    }
+
+    val albums: List<AlbumGroup> by lazy(LazyThreadSafetyMode.NONE) {
+        allTracks
+            .groupBy { "${it.source.name}|${it.album}|${it.artist}" }
+            .map { (key, list) ->
+                val first = list.first()
+                AlbumGroup(
+                    id = key,
+                    title = first.album,
+                    artist = first.artist,
+                    tracks = list,
+                    badge = first.formatBadge,
+                    source = first.source,
+                    isHiRes = list.any { it.isHiRes },
+                    albumArtUri = list.firstNotNullOfOrNull { it.albumArtUri },
+                    palette = first.palette
+                )
+            }
+            .sortedByDescending { it.tracks.size }
+    }
+
+    val localFolders: List<FolderGroup> by lazy(LazyThreadSafetyMode.NONE) {
+        localTracks
+            .groupBy { it.folderPath }
+            .map { (path, list) ->
+                FolderGroup(
+                    name = list.first().folderName,
+                    path = path,
+                    tracks = list
+                )
+            }
+            .sortedByDescending { it.tracks.size }
+    }
+
+    // Home quick picks powered by NetEase Cloud Music (daily recs -> cloud library -> public discovery)
+    val homeQuickPicks: List<AudioTrack> by lazy(LazyThreadSafetyMode.NONE) {
+        val base = when {
+            neteaseDailySongs.isNotEmpty() -> neteaseDailySongs
+            neteaseLibraryTracks.isNotEmpty() -> neteaseLibraryTracks
+            else -> neteasePublicPicks
+        }
+        if (pickShuffleSeed == 0 || base.size <= 1) base
+        else {
+            val shift = (pickShuffleSeed * 5) % base.size
+            base.drop(shift) + base.take(shift)
+        }
+    }
+
+    val sortedAllTracks: List<AudioTrack> by lazy(LazyThreadSafetyMode.NONE) {
+        sortTracks(allTracks, trackSortOrder)
+    }
+
+    fun tracksForPlaylist(playlist: UserPlaylist): List<AudioTrack> {
+        val map = trackById
+        return playlist.trackIds.mapNotNull { map[it] }
+    }
+
+    private fun sortTracks(list: List<AudioTrack>, order: TrackSortOrder): List<AudioTrack> = when (order) {
+        TrackSortOrder.DEFAULT -> list
+        TrackSortOrder.TITLE -> list.sortedBy { it.title.lowercase() }
+        TrackSortOrder.ARTIST -> list.sortedBy { it.artist.lowercase() }
+        TrackSortOrder.DURATION -> list.sortedByDescending { it.durationMs }
+    }
+}
+
+class BusicViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val scanner = LocalAudioScanner(application)
+    private val onlineFetcher = OnlineSourceFetcher()
+    private val persistence = BusicPersistence(application)
+
+    private val _uiState = MutableStateFlow(
+        BusicUiState(hasAudioPermission = checkAudioPermission())
+    )
+    val uiState: StateFlow<BusicUiState> = _uiState.asStateFlow()
+
+    private var sleepTimerJob: Job? = null
+    private var neteaseSearchJob: Job? = null
+    private var persistJob: Job? = null
+    private var initializedPersistence = false
+
+    @Volatile
+    var hasPlayedSplash: Boolean = false
+
+    private val playerEngine = BusicPlayerEngine(
+        context = application,
+        onTrackStarted = { track -> recordTrackPlayed(track) },
+        onTrackAutoTransition = { consumeStopAfterCurrentTrack() }
+    )
+    val playbackProgress: StateFlow<PlaybackProgress> = playerEngine.progress
+
+    init {
+        viewModelScope.launch {
+            playerEngine.snapshot.collect { snap ->
+                _uiState.update { it.copy(playback = snap) }
+            }
+        }
+        viewModelScope.launch {
+            // 1. Hydrate last cached Home/Mine/NetEase results immediately (offline-first fallback)
+            val saved = persistence.load()
+            NeteaseClient.restoreCookies(saved.neteaseCookies)
+            NeteaseClient.updatePreferredQuality(saved.settings.neteaseQuality)
+            _uiState.update {
+                it.copy(
+                    favoriteTrackIds = saved.favoriteTrackIds,
+                    recentTrackIds = saved.recentTrackIds,
+                    playlists = saved.playlists,
+                    onlineSources = saved.onlineSources,
+                    onlineTracks = saved.onlineTracks,
+                    settings = saved.settings,
+                    neteaseAccount = saved.neteaseAccount,
+                    neteasePlaylists = saved.neteasePlaylists,
+                    neteaseDailySongs = saved.neteaseDailySongs,
+                    neteaseLikedSongIds = saved.neteaseLikedSongIds,
+                    neteaseRecommendPlaylists = saved.neteaseRecommendPlaylists,
+                    neteaseHomeAlbums = saved.neteaseHomeAlbums,
+                    neteasePublicPicks = saved.neteasePublicPicks,
+                    neteasePlaylistTracks = saved.neteasePlaylistTracks,
+                    neteaseLibraryTracks = saved.neteaseLibraryTracks,
+                    neteaseTrackCache = saved.neteaseCachedTracks.associateBy { t -> t.id }
+                )
+            }
+            initializedPersistence = true
+            NeteaseClient.setCookieChangeListener {
+                if (initializedPersistence) persistNow()
+            }
+            playerEngine.setPlayMode(saved.playMode)
+            LivePlaybackConfig.update(saved.settings)
+
+            // 2. Kick off NetEase Home pre-fetch IMMEDIATELY in parallel during launch animation!
+            if (NeteaseClient.hasUserSession()) {
+                if (saved.neteaseAccount != null) {
+                    syncNeteaseLibrary()
+                    verifyNeteaseSessionSilently()
+                } else {
+                    verifyAndSyncNeteaseSession()
+                }
+            } else {
+                loadNeteaseDiscovery()
+            }
+
+            // 3. Scan local audio concurrently (never blocks NetEase startup pre-fetch)
+            viewModelScope.launch {
+                if (checkAudioPermission()) {
+                    scanLocalLibraryInternal(saved.lastTrackId, saved.playMode)
+                } else {
+                    val initialPool = _uiState.value.allTracks
+                    if (initialPool.isNotEmpty()) {
+                        restoreLastQueue(initialPool, saved.lastTrackId, saved.playMode)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun checkAudioPermission(): Boolean {
+        return Environment.isExternalStorageManager()
+    }
+
+    fun refreshStoragePermissionAndScan() {
+        val granted = checkAudioPermission()
+        val wasGranted = _uiState.value.hasAudioPermission
+        _uiState.update { it.copy(hasAudioPermission = granted) }
+        if (granted && (!wasGranted || _uiState.value.localTracks.isEmpty())) {
+            scanLocalLibrary()
+        }
+    }
+
+    fun scanLocalLibrary() {
+        if (!checkAudioPermission()) {
+            _uiState.update { it.copy(hasAudioPermission = false) }
+            return
+        }
+        viewModelScope.launch {
+            scanLocalLibraryInternal(
+                lastTrackId = _uiState.value.playback.currentTrack?.id,
+                playMode = _uiState.value.playback.playMode
+            )
+        }
+    }
+
+    private suspend fun scanLocalLibraryInternal(lastTrackId: String?, playMode: PlayMode) {
+        _uiState.update { it.copy(hasAudioPermission = true, isScanningLocal = true) }
+        val local = scanner.scanAll()
+        _uiState.update { it.copy(localTracks = local, isScanningLocal = false) }
+        val combined = _uiState.value.allTracks
+        if (_uiState.value.playback.queue.isEmpty() && combined.isNotEmpty()) {
+            restoreLastQueue(combined, lastTrackId, playMode)
+        }
+    }
+
+    private fun restoreLastQueue(tracks: List<AudioTrack>, lastTrackId: String?, mode: PlayMode) {
+        val idx = lastTrackId?.let { id -> tracks.indexOfFirst { it.id == id } }
+            ?.takeIf { it >= 0 } ?: 0
+        playerEngine.restoreQueueWithoutPlaying(tracks, idx, mode)
+    }
+
+    // ===== Navigation & UI Panels =====
+    fun selectBottomTab(tab: BusicBottomTab) {
+        _uiState.update { it.copy(selectedBottomTab = tab, detailBackStack = emptyList()) }
+    }
+
+    fun selectLibrarySubTab(tab: LibrarySubTab) {
+        _uiState.update { it.copy(selectedLibrarySubTab = tab) }
+    }
+
+    fun cycleSortOrder() {
+        val orders = TrackSortOrder.entries
+        _uiState.update {
+            val next = orders[(orders.indexOf(it.trackSortOrder) + 1) % orders.size]
+            it.copy(trackSortOrder = next)
+        }
+    }
+
+    fun setTrackSortOrder(order: TrackSortOrder) {
+        _uiState.update { it.copy(trackSortOrder = order) }
+    }
+
+    fun rotateQuickPicks() {
+        _uiState.update { it.copy(pickShuffleSeed = it.pickShuffleSeed + 1) }
+    }
+
+    fun openDetail(page: DetailPage) {
+        _uiState.update { state ->
+            val nextStack = if (state.detailBackStack.lastOrNull() == page) {
+                state.detailBackStack
+            } else {
+                state.detailBackStack + page
+            }
+            state.copy(detailBackStack = nextStack, isSearchOpen = false)
+        }
+    }
+
+    fun closeDetail() {
+        _uiState.update { state ->
+            state.copy(detailBackStack = state.detailBackStack.dropLast(1))
+        }
+    }
+
+    fun openSearch(preferNetease: Boolean = false) {
+        _uiState.update {
+            it.copy(
+                isSearchOpen = true,
+                isNeteaseSearchTab = preferNetease
+            )
+        }
+    }
+
+    fun setNeteaseSearchTab(enabled: Boolean) {
+        _uiState.update { it.copy(isNeteaseSearchTab = enabled) }
+    }
+
+    fun closeSearch() {
+        neteaseSearchJob?.cancel()
+        _uiState.update {
+            it.copy(
+                isSearchOpen = false,
+                searchQuery = "",
+                isSearchingNetease = false,
+                neteaseSearchError = null
+            )
+        }
+    }
+
+    fun updateSearchQuery(query: String) {
+        _uiState.update { it.copy(searchQuery = query) }
+    }
+
+    fun openNowPlaying() {
+        if (_uiState.value.playback.currentTrack != null) {
+            _uiState.update { it.copy(isNowPlayingOpen = true) }
+        }
+    }
+
+    fun closeNowPlaying() {
+        _uiState.update { it.copy(isNowPlayingOpen = false, isQueueSheetOpen = false) }
+    }
+
+    fun setQueueSheetOpen(open: Boolean) {
+        _uiState.update { it.copy(isQueueSheetOpen = open) }
+    }
+
+    fun setSleepTimerSheetOpen(open: Boolean) {
+        _uiState.update { it.copy(isSleepTimerSheetOpen = open) }
+    }
+
+    fun setCreatePlaylistDialogOpen(open: Boolean) {
+        _uiState.update { it.copy(isCreatePlaylistDialogOpen = open) }
+    }
+
+    fun setAddOnlineSourceDialogOpen(open: Boolean) {
+        _uiState.update { it.copy(isAddOnlineSourceDialogOpen = open) }
+    }
+
+    fun openTrackActionSheet(track: AudioTrack?) {
+        _uiState.update { it.copy(actionSheetTrack = track) }
+    }
+
+    fun openAddToPlaylistDialog(track: AudioTrack?) {
+        _uiState.update { it.copy(addToPlaylistTrack = track, actionSheetTrack = null) }
+    }
+
+    // ===== Playback Controls =====
+    fun playTrack(track: AudioTrack, queue: List<AudioTrack> = _uiState.value.allTracks) {
+        playerEngine.playTrack(track, queue)
+    }
+
+    fun playTracksAll(tracks: List<AudioTrack>, shuffle: Boolean = false) {
+        if (tracks.isEmpty()) return
+        val mode = if (shuffle) PlayMode.SHUFFLE else PlayMode.ORDER
+        playerEngine.setPlayMode(mode)
+        val first = if (shuffle) tracks.random() else tracks.first()
+        playerEngine.playTrack(first, tracks)
+        persistNow()
+    }
+
+    fun playNextInQueue(track: AudioTrack) {
+        playerEngine.playNextInQueue(track)
+        _uiState.update { it.copy(actionSheetTrack = null) }
+    }
+
+    fun togglePlayPause() = playerEngine.togglePlayPause()
+    fun skipNext() = playerEngine.skipNext()
+    fun skipPrevious() = playerEngine.skipPrevious()
+    fun seekTo(positionMs: Long) = playerEngine.seekTo(positionMs)
+    fun jumpToQueueIndex(index: Int) = playerEngine.jumpToQueueIndex(index)
+    fun removeFromQueue(index: Int) = playerEngine.removeFromQueue(index)
+
+    fun cyclePlayMode() {
+        playerEngine.cyclePlayMode()
+        persistNow()
+    }
+
+    fun setPlayMode(mode: PlayMode) {
+        playerEngine.setPlayMode(mode)
+        persistNow()
+    }
+
+    // ===== Favorites & Recent History =====
+    fun toggleFavorite(trackId: String) {
+        val currentState = _uiState.value
+        val ncmSongId = if (trackId.startsWith("ncm_")) {
+            trackId.removePrefix("ncm_").toLongOrNull()
+        } else {
+            currentState.trackById[trackId]?.neteaseSongId
+        }
+        val wasFav = currentState.isFavorite(trackId)
+        val nowFav = !wasFav
+        val trackObj = currentState.trackById[trackId]
+
+        _uiState.update { state ->
+            val updatedFavs = if (nowFav) state.favoriteTrackIds + trackId else state.favoriteTrackIds - trackId
+            val updatedLiked = if (ncmSongId != null) {
+                if (nowFav) state.neteaseLikedSongIds + ncmSongId else state.neteaseLikedSongIds - ncmSongId
+            } else {
+                state.neteaseLikedSongIds
+            }
+            val updatedCache = if (trackObj != null && trackObj.source == TrackSource.NETEASE) {
+                state.neteaseTrackCache + (trackObj.id to trackObj)
+            } else {
+                state.neteaseTrackCache
+            }
+            state.copy(
+                favoriteTrackIds = updatedFavs,
+                neteaseLikedSongIds = updatedLiked,
+                neteaseTrackCache = updatedCache
+            )
+        }
+        persistNow()
+
+        if (ncmSongId != null && _uiState.value.neteaseAccount != null) {
+            viewModelScope.launch {
+                NeteaseClient.toggleLikeSong(ncmSongId, nowFav)
+            }
+        }
+    }
+
+    private fun recordTrackPlayed(track: AudioTrack) {
+        _uiState.update { state ->
+            val updated = (listOf(track.id) + state.recentTrackIds.filterNot { it == track.id }).take(50)
+            val updatedCache = if (track.source == TrackSource.NETEASE) {
+                state.neteaseTrackCache + (track.id to track)
+            } else {
+                state.neteaseTrackCache
+            }
+            state.copy(recentTrackIds = updated, neteaseTrackCache = updatedCache)
+        }
+        persistNow()
+    }
+
+    fun clearRecentHistory() {
+        _uiState.update { it.copy(recentTrackIds = emptyList()) }
+        persistNow()
+    }
+
+    // ===== User Playlists =====
+    fun createPlaylist(name: String, initialTrackId: String? = null) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        val newPlaylist = UserPlaylist(
+            id = "pl_${UUID.randomUUID().toString().take(8)}",
+            name = trimmed,
+            trackIds = listOfNotNull(initialTrackId)
+        )
+        _uiState.update {
+            it.copy(
+                playlists = listOf(newPlaylist) + it.playlists,
+                isCreatePlaylistDialogOpen = false,
+                addToPlaylistTrack = null
+            )
+        }
+        persistNow()
+    }
+
+    fun deletePlaylist(playlistId: String) {
+        _uiState.update { state ->
+            state.copy(
+                playlists = state.playlists.filterNot { it.id == playlistId },
+                detailBackStack = state.detailBackStack.filterNot {
+                    it is DetailPage.Playlist && it.playlistId == playlistId
+                }
+            )
+        }
+        persistNow()
+    }
+
+    fun addTrackToPlaylist(playlistId: String, trackId: String) {
+        _uiState.update { state ->
+            val trackObj = state.trackById[trackId]
+            val updatedCache = if (trackObj != null && trackObj.source == TrackSource.NETEASE) {
+                state.neteaseTrackCache + (trackObj.id to trackObj)
+            } else {
+                state.neteaseTrackCache
+            }
+            val updated = state.playlists.map { pl ->
+                if (pl.id == playlistId && trackId !in pl.trackIds) {
+                    pl.copy(trackIds = pl.trackIds + trackId)
+                } else {
+                    pl
+                }
+            }
+            state.copy(
+                playlists = updated,
+                neteaseTrackCache = updatedCache,
+                addToPlaylistTrack = null
+            )
+        }
+        persistNow()
+    }
+
+    fun removeTrackFromPlaylist(playlistId: String, trackId: String) {
+        _uiState.update { state ->
+            val updated = state.playlists.map { pl ->
+                if (pl.id == playlistId) {
+                    pl.copy(trackIds = pl.trackIds.filterNot { it == trackId })
+                } else {
+                    pl
+                }
+            }
+            state.copy(playlists = updated)
+        }
+        persistNow()
+    }
+
+    // ===== Online Audio Sources =====
+    fun addOnlineSource(name: String, url: String, kind: OnlineSourceKind) {
+        val cleanUrl = url.trim()
+        if (cleanUrl.isEmpty()) return
+        val cleanName = name.trim().ifEmpty {
+            cleanUrl.substringAfter("://").substringBefore('/').ifEmpty { "在线曲单" }
+        }
+        val config = OnlineSourceConfig(
+            id = "src_${UUID.randomUUID().toString().take(8)}",
+            name = cleanName,
+            url = cleanUrl,
+            kind = kind
+        )
+        _uiState.update {
+            it.copy(
+                onlineSources = listOf(config) + it.onlineSources,
+                isAddOnlineSourceDialogOpen = false
+            )
+        }
+        syncOnlineSource(config.id)
+    }
+
+    fun syncOnlineSource(sourceId: String) {
+        val target = _uiState.value.onlineSources.firstOrNull { it.id == sourceId } ?: return
+        viewModelScope.launch {
+            _uiState.update { state ->
+                state.copy(
+                    isSyncingOnline = true,
+                    onlineSources = state.onlineSources.map {
+                        if (it.id == sourceId) it.copy(lastError = null) else it
+                    }
+                )
+            }
+            val result = fetchOnlineSourceWithRetry(target)
+            _uiState.update { state ->
+                val updatedSources = state.onlineSources.map {
+                    if (it.id == sourceId) result.source else it
+                }
+                val keptTracks = state.onlineTracks.filterNot { it.sourceId == sourceId }
+                val updatedTracks = if (result.errorMessage == null) {
+                    result.tracks + keptTracks
+                } else {
+                    state.onlineTracks
+                }
+                state.copy(
+                    onlineSources = updatedSources,
+                    onlineTracks = updatedTracks,
+                    isSyncingOnline = false
+                )
+            }
+            persistNow()
+        }
+    }
+
+    fun syncAllOnlineSources() {
+        val sources = _uiState.value.onlineSources
+        if (sources.isEmpty()) return
+        viewModelScope.launch {
+            _uiState.update { state ->
+                state.copy(
+                    isSyncingOnline = true,
+                    onlineSources = state.onlineSources.map { it.copy(lastError = null) }
+                )
+            }
+            val updatedSources = mutableListOf<OnlineSourceConfig>()
+            val newTracks = mutableListOf<AudioTrack>()
+            val oldTracks = _uiState.value.onlineTracks
+            for (src in sources) {
+                val res = fetchOnlineSourceWithRetry(src)
+                updatedSources += res.source
+                if (res.errorMessage == null) {
+                    newTracks += res.tracks
+                } else {
+                    newTracks += oldTracks.filter { it.sourceId == src.id }
+                }
+            }
+            _uiState.update {
+                it.copy(
+                    onlineSources = updatedSources,
+                    onlineTracks = newTracks,
+                    isSyncingOnline = false
+                )
+            }
+            persistNow()
+        }
+    }
+
+    private suspend fun fetchOnlineSourceWithRetry(
+        source: OnlineSourceConfig,
+        maxRetries: Int = 2
+    ): cn.bin.busic.data.OnlineFetchResult {
+        var latest = onlineFetcher.fetchSource(source)
+        var attempt = 0
+        while (latest.errorMessage != null && attempt < maxRetries) {
+            attempt++
+            delay(550L * attempt)
+            latest = onlineFetcher.fetchSource(source)
+        }
+        return latest
+    }
+
+    fun removeOnlineSource(sourceId: String) {
+        _uiState.update { state ->
+            state.copy(
+                onlineSources = state.onlineSources.filterNot { it.id == sourceId },
+                onlineTracks = state.onlineTracks.filterNot { it.sourceId == sourceId }
+            )
+        }
+        persistNow()
+    }
+
+    // ===== Sleep Timer =====
+    fun selectSleepTimer(option: SleepTimerOption) {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+
+        when (option) {
+            SleepTimerOption.OFF -> {
+                _uiState.update {
+                    it.copy(
+                        sleepTimer = SleepTimerState(),
+                        isSleepTimerSheetOpen = false
+                    )
+                }
+            }
+            SleepTimerOption.AFTER_TRACK -> {
+                _uiState.update {
+                    it.copy(
+                        sleepTimer = SleepTimerState(
+                            activeOption = option,
+                            remainingSeconds = 0,
+                            stopAfterCurrentTrack = true
+                        ),
+                        isSleepTimerSheetOpen = false
+                    )
+                }
+            }
+            else -> {
+                val totalSeconds = (option.minutes ?: 0) * 60
+                _uiState.update {
+                    it.copy(
+                        sleepTimer = SleepTimerState(
+                            activeOption = option,
+                            remainingSeconds = totalSeconds,
+                            stopAfterCurrentTrack = false
+                        ),
+                        isSleepTimerSheetOpen = false
+                    )
+                }
+                sleepTimerJob = viewModelScope.launch {
+                    var left = totalSeconds
+                    while (isActive && left > 0) {
+                        delay(1000L)
+                        left -= 1
+                        _uiState.update {
+                            it.copy(sleepTimer = it.sleepTimer.copy(remainingSeconds = left))
+                        }
+                    }
+                    if (isActive && left <= 0) {
+                        playerEngine.pause()
+                        _uiState.update { it.copy(sleepTimer = SleepTimerState()) }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun consumeStopAfterCurrentTrack(): Boolean {
+        val active = _uiState.value.sleepTimer.stopAfterCurrentTrack
+        if (active) {
+            _uiState.update { it.copy(sleepTimer = SleepTimerState()) }
+        }
+        return active
+    }
+
+    // ===== NetEase Cloud Music (PC Protocol) =====
+
+    fun setNeteaseLoginDialogOpen(open: Boolean) {
+        _uiState.update { it.copy(isNeteaseLoginDialogOpen = open) }
+    }
+
+    private fun verifyNeteaseSessionSilently() {
+        viewModelScope.launch {
+            runCatching { executeWithRetry(maxRetries = 2) { NeteaseClient.fetchLoginStatus() } }
+                .onSuccess { account ->
+                    if (account != null) {
+                        _uiState.update { it.copy(neteaseAccount = account) }
+                        persistNow()
+                    } else {
+                        val refreshed = runCatching { NeteaseClient.refreshLogin() }.getOrDefault(false)
+                        val retryAccount = if (refreshed) {
+                            runCatching { executeWithRetry(maxRetries = 1) { NeteaseClient.fetchLoginStatus() } }.getOrNull()
+                        } else null
+                        if (retryAccount != null) {
+                            _uiState.update { it.copy(neteaseAccount = retryAccount) }
+                            persistNow()
+                        } else if (refreshed) {
+                            // Server explicitly confirmed session invalid
+                            NeteaseClient.clearSession()
+                            _uiState.update {
+                                it.copy(
+                                    neteaseAccount = null,
+                                    neteasePlaylists = emptyList(),
+                                    neteaseDailySongs = emptyList(),
+                                    neteaseLibraryTracks = emptyList(),
+                                    neteaseLikedSongIds = emptySet()
+                                )
+                            }
+                            persistNow()
+                            loadNeteaseDiscovery()
+                        }
+                    }
+                }
+            // On network failure (offline/poor connection), keep cached account & cached Home data intact!
+        }
+    }
+
+    private fun verifyAndSyncNeteaseSession() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSyncingNetease = true, neteaseError = null) }
+            runCatching { executeWithRetry(maxRetries = 2) { NeteaseClient.fetchLoginStatus() } }
+                .onSuccess { account ->
+                    if (account != null) {
+                        _uiState.update { it.copy(neteaseAccount = account, neteaseError = null) }
+                        persistNow()
+                        syncNeteaseLibrary()
+                    } else {
+                        val refreshed = runCatching { NeteaseClient.refreshLogin() }.getOrDefault(false)
+                        val retryAccount = if (refreshed) {
+                            runCatching { executeWithRetry(maxRetries = 1) { NeteaseClient.fetchLoginStatus() } }.getOrNull()
+                        } else null
+                        if (retryAccount != null) {
+                            _uiState.update { it.copy(neteaseAccount = retryAccount, neteaseError = null) }
+                            persistNow()
+                            syncNeteaseLibrary()
+                        } else {
+                            NeteaseClient.clearSession()
+                            _uiState.update {
+                                it.copy(
+                                    neteaseAccount = null,
+                                    neteasePlaylists = emptyList(),
+                                    neteaseDailySongs = emptyList(),
+                                    neteaseLibraryTracks = emptyList(),
+                                    neteaseLikedSongIds = emptySet(),
+                                    isSyncingNetease = false
+                                )
+                            }
+                            persistNow()
+                            loadNeteaseDiscovery()
+                        }
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isSyncingNetease = false,
+                            neteaseError = err.message ?: "连接网易云服务器失败"
+                        )
+                    }
+                }
+        }
+    }
+
+    fun onNeteaseQrLoginSuccess() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSyncingNetease = true, neteaseError = null) }
+            runCatching { executeWithRetry(maxRetries = 2) { NeteaseClient.fetchLoginStatus() } }
+                .onSuccess { account ->
+                    if (account != null) {
+                        _uiState.update {
+                            it.copy(
+                                neteaseAccount = account,
+                                isNeteaseLoginDialogOpen = false,
+                                neteaseError = null
+                            )
+                        }
+                        persistNow()
+                        syncNeteaseLibrary()
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                isSyncingNetease = false,
+                                neteaseError = "已扫码确认，但读取网易云账号信息失败"
+                            )
+                        }
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isSyncingNetease = false,
+                            neteaseError = err.message ?: "网易云登录状态校验失败"
+                        )
+                    }
+                }
+        }
+    }
+
+    fun loginNeteaseWithCookie(rawCookie: String, onResult: (Result<NeteaseAccount>) -> Unit) {
+        viewModelScope.launch {
+            val result = runCatching { executeWithRetry(maxRetries = 2) { NeteaseClient.loginWithCookie(rawCookie) } }
+            result.onSuccess { account ->
+                _uiState.update {
+                    it.copy(
+                        neteaseAccount = account,
+                        isNeteaseLoginDialogOpen = false,
+                        neteaseError = null
+                    )
+                }
+                persistNow()
+                syncNeteaseLibrary()
+            }
+            onResult(result)
+        }
+    }
+
+    fun logoutNetease() {
+        viewModelScope.launch {
+            NeteaseClient.logout()
+            _uiState.update { state ->
+                state.copy(
+                    neteaseAccount = null,
+                    neteasePlaylists = emptyList(),
+                    neteaseDailySongs = emptyList(),
+                    neteaseLibraryTracks = emptyList(),
+                    neteasePlaylistTracks = emptyMap(),
+                    neteaseLikedSongIds = emptySet(),
+                    neteaseError = null,
+                    detailBackStack = state.detailBackStack.filterNot {
+                        it is DetailPage.NeteaseDaily || it is DetailPage.NeteasePlaylist
+                    }
+                )
+            }
+            persistNow()
+            loadNeteaseDiscovery()
+        }
+    }
+
+    fun loadNeteaseDiscovery() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingNeteaseDiscovery = true, neteaseDiscoveryError = null) }
+            val (recResult, albumsResult) = coroutineScope {
+                val recDef = async { runCatching { executeWithRetry(maxRetries = 2) { NeteaseClient.fetchRecommendPlaylists(12) } } }
+                val albDef = async { runCatching { executeWithRetry(maxRetries = 2) { NeteaseClient.fetchHomeAlbums(12) } } }
+                recDef.await() to albDef.await()
+            }
+
+            val recPlaylists = recResult.getOrElse { _uiState.value.neteaseRecommendPlaylists }
+            val homeAlbums = albumsResult.getOrElse { _uiState.value.neteaseHomeAlbums }
+
+            var publicPicks = _uiState.value.neteasePublicPicks
+            var picksError: Throwable? = null
+            if (_uiState.value.neteaseDailySongs.isEmpty() && recPlaylists.isNotEmpty()) {
+                val firstPl = recPlaylists.first()
+                val fetched = runCatching {
+                    executeWithRetry(maxRetries = 2) {
+                        NeteaseClient.fetchPlaylistTracks(firstPl.id, firstPl.name).take(24)
+                    }
+                }
+                if (fetched.isSuccess && !fetched.getOrNull().isNullOrEmpty()) {
+                    publicPicks = fetched.getOrThrow()
+                } else {
+                    picksError = fetched.exceptionOrNull()
+                }
+            }
+
+            val anySucceeded = recResult.isSuccess || albumsResult.isSuccess ||
+                (publicPicks.isNotEmpty() && picksError == null)
+            val errMsg = if (!anySucceeded) {
+                recResult.exceptionOrNull()?.message
+                    ?: albumsResult.exceptionOrNull()?.message
+                    ?: picksError?.message
+                    ?: "网络请求失败，请检查网络连接"
+            } else {
+                null
+            }
+
+            _uiState.update { state ->
+                state.copy(
+                    neteaseRecommendPlaylists = recPlaylists,
+                    neteaseHomeAlbums = homeAlbums,
+                    neteasePublicPicks = publicPicks,
+                    isLoadingNeteaseDiscovery = false,
+                    neteaseDiscoveryError = errMsg
+                )
+            }
+            if (anySucceeded) {
+                persistNow()
+            }
+        }
+    }
+
+    fun syncNeteaseLibrary() {
+        val account = _uiState.value.neteaseAccount ?: run {
+            loadNeteaseDiscovery()
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isSyncingNetease = true,
+                    neteaseError = null,
+                    neteaseDiscoveryError = null
+                )
+            }
+
+            // Fire all 5 Home/Mine NetEase endpoints concurrently (each auto-retries 2x on failure -> 3 attempts)
+            val results = coroutineScope {
+                val playlistsDef = async { runCatching { executeWithRetry(maxRetries = 2) { NeteaseClient.fetchUserPlaylists(account.userId) } } }
+                val dailyDef = async { runCatching { executeWithRetry(maxRetries = 2) { NeteaseClient.fetchDailyRecommendSongs() } } }
+                val likeDef = async { runCatching { executeWithRetry(maxRetries = 2) { NeteaseClient.fetchLikeList(account.userId) } } }
+                val recDef = async { runCatching { executeWithRetry(maxRetries = 2) { NeteaseClient.fetchRecommendPlaylists(12) } } }
+                val albumsDef = async { runCatching { executeWithRetry(maxRetries = 2) { NeteaseClient.fetchHomeAlbums(12) } } }
+                listOf(playlistsDef.await(), dailyDef.await(), likeDef.await(), recDef.await(), albumsDef.await())
+            }
+
+            @Suppress("UNCHECKED_CAST")
+            val playlistsResult = results[0] as Result<List<NeteasePlaylistMeta>>
+            @Suppress("UNCHECKED_CAST")
+            val dailyResult = results[1] as Result<List<AudioTrack>>
+            @Suppress("UNCHECKED_CAST")
+            val likeResult = results[2] as Result<Set<Long>>
+            @Suppress("UNCHECKED_CAST")
+            val recResult = results[3] as Result<List<NeteasePlaylistMeta>>
+            @Suppress("UNCHECKED_CAST")
+            val albumsResult = results[4] as Result<List<NeteaseAlbumMeta>>
+
+            val playlists = playlistsResult.getOrElse { _uiState.value.neteasePlaylists }
+            val daily = dailyResult.getOrElse { _uiState.value.neteaseDailySongs }
+            val likedIds = likeResult.getOrElse { _uiState.value.neteaseLikedSongIds }
+            val recPlaylists = recResult.getOrElse { _uiState.value.neteaseRecommendPlaylists }
+            val homeAlbums = albumsResult.getOrElse { _uiState.value.neteaseHomeAlbums }
+
+            val anyHomeSucceeded = playlistsResult.isSuccess || dailyResult.isSuccess ||
+                likeResult.isSuccess || recResult.isSuccess || albumsResult.isSuccess
+            val finalError = if (!anyHomeSucceeded) {
+                dailyResult.exceptionOrNull()?.message
+                    ?: playlistsResult.exceptionOrNull()?.message
+                    ?: recResult.exceptionOrNull()?.message
+                    ?: "连接网易云服务器失败，请检查网络"
+            } else if (playlistsResult.isFailure && playlists.isEmpty()) {
+                playlistsResult.exceptionOrNull()?.message
+            } else {
+                null
+            }
+
+            // Immediately publish fresh Home/Mine results so UI updates without waiting for secondary playlist tracks
+            _uiState.update { state ->
+                state.copy(
+                    neteasePlaylists = playlists,
+                    neteaseDailySongs = daily,
+                    neteaseLikedSongIds = likedIds,
+                    neteaseRecommendPlaylists = recPlaylists,
+                    neteaseHomeAlbums = homeAlbums,
+                    neteaseError = finalError,
+                    neteaseDiscoveryError = if (!anyHomeSucceeded) finalError else null
+                )
+            }
+
+            // Sync tracks from user's top NetEase playlists (liked playlist first) in parallel with auto-retry
+            val syncedMap = LinkedHashMap(_uiState.value.neteasePlaylistTracks)
+            val orderedPlaylists = playlists.sortedByDescending { it.isLikedPlaylist }.take(6)
+            if (orderedPlaylists.isNotEmpty() && anyHomeSucceeded) {
+                val fetchedPairs = coroutineScope {
+                    orderedPlaylists.map { pl ->
+                        async {
+                            pl.id to runCatching {
+                                executeWithRetry(maxRetries = 2) {
+                                    NeteaseClient.fetchPlaylistTracks(pl.id, pl.name)
+                                }
+                            }.getOrNull()
+                        }
+                    }.map { it.await() }
+                }
+                fetchedPairs.forEach { (plId, tracks) ->
+                    if (!tracks.isNullOrEmpty()) {
+                        syncedMap[plId] = tracks
+                    }
+                }
+            }
+
+            val seen = HashSet<String>()
+            val mergedLibrary = ArrayList<AudioTrack>()
+            orderedPlaylists.forEach { pl ->
+                syncedMap[pl.id]?.forEach { t ->
+                    if (seen.add(t.id)) mergedLibrary.add(t)
+                }
+            }
+            if (mergedLibrary.isEmpty()) {
+                daily.forEach { t ->
+                    if (seen.add(t.id)) mergedLibrary.add(t)
+                }
+            }
+
+            _uiState.update { state ->
+                state.copy(
+                    neteasePlaylistTracks = syncedMap,
+                    neteaseLibraryTracks = if (mergedLibrary.isNotEmpty()) mergedLibrary else state.neteaseLibraryTracks,
+                    isSyncingNetease = false
+                )
+            }
+            if (anyHomeSucceeded) {
+                persistNow()
+            }
+        }
+    }
+
+    fun openNeteaseAlbum(meta: NeteaseAlbumMeta) {
+        openDetail(DetailPage.NeteaseAlbum(meta.id, meta.name, meta.artist))
+        if (_uiState.value.neteaseAlbumTracks[meta.id].isNullOrEmpty()) {
+            loadNeteaseAlbum(meta.id, meta.name)
+        }
+    }
+
+    fun loadNeteaseAlbum(albumId: Long, titleHint: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(loadingNeteaseAlbumId = albumId, neteaseError = null) }
+            runCatching { executeWithRetry(maxRetries = 2) { NeteaseClient.fetchAlbumTracks(albumId, titleHint) } }
+                .onSuccess { tracks ->
+                    _uiState.update { state ->
+                        state.copy(
+                            neteaseAlbumTracks = state.neteaseAlbumTracks + (albumId to tracks),
+                            loadingNeteaseAlbumId = if (state.loadingNeteaseAlbumId == albumId) null else state.loadingNeteaseAlbumId,
+                            neteaseError = null
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update { state ->
+                        state.copy(
+                            loadingNeteaseAlbumId = if (state.loadingNeteaseAlbumId == albumId) null else state.loadingNeteaseAlbumId,
+                            neteaseError = err.message ?: "加载网易云专辑失败"
+                        )
+                    }
+                }
+        }
+    }
+
+    fun refreshAllLibrary() {
+        if (checkAudioPermission()) {
+            scanLocalLibrary()
+        }
+        if (_uiState.value.neteaseAccount != null) {
+            syncNeteaseLibrary()
+        } else {
+            loadNeteaseDiscovery()
+        }
+        syncAllOnlineSources()
+    }
+
+    fun openNeteasePlaylist(meta: NeteasePlaylistMeta) {
+        openDetail(DetailPage.NeteasePlaylist(meta.id, meta.name))
+        if (_uiState.value.neteasePlaylistTracks[meta.id].isNullOrEmpty()) {
+            loadNeteasePlaylist(meta.id, meta.name)
+        }
+    }
+
+    fun loadNeteasePlaylist(playlistId: Long, titleHint: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(loadingNeteasePlaylistId = playlistId, neteaseError = null) }
+            runCatching { executeWithRetry(maxRetries = 2) { NeteaseClient.fetchPlaylistTracks(playlistId, titleHint) } }
+                .onSuccess { tracks ->
+                    _uiState.update { state ->
+                        state.copy(
+                            neteasePlaylistTracks = state.neteasePlaylistTracks + (playlistId to tracks),
+                            loadingNeteasePlaylistId = if (state.loadingNeteasePlaylistId == playlistId) null else state.loadingNeteasePlaylistId,
+                            neteaseError = null
+                        )
+                    }
+                    persistNow()
+                }
+                .onFailure { err ->
+                    _uiState.update { state ->
+                        state.copy(
+                            loadingNeteasePlaylistId = if (state.loadingNeteasePlaylistId == playlistId) null else state.loadingNeteasePlaylistId,
+                            neteaseError = err.message ?: "加载网易云歌单失败"
+                        )
+                    }
+                }
+        }
+    }
+
+    fun openNeteaseDaily() {
+        openDetail(DetailPage.NeteaseDaily)
+        if (_uiState.value.neteaseDailySongs.isEmpty() && _uiState.value.neteaseAccount != null) {
+            syncNeteaseLibrary()
+        }
+    }
+
+    fun searchNetease(query: String) {
+        neteaseSearchJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    neteaseSearchResults = emptyList(),
+                    isSearchingNetease = false,
+                    neteaseSearchError = null
+                )
+            }
+            return
+        }
+        neteaseSearchJob = viewModelScope.launch {
+            _uiState.update { it.copy(isSearchingNetease = true, neteaseSearchError = null) }
+            runCatching { executeWithRetry(maxRetries = 2) { NeteaseClient.searchSongs(trimmed, limit = 30) } }
+                .onSuccess { songs ->
+                    _uiState.update {
+                        it.copy(
+                            neteaseSearchResults = songs,
+                            isSearchingNetease = false,
+                            neteaseSearchError = null
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isSearchingNetease = false,
+                            neteaseSearchError = err.message ?: "网易云搜索失败"
+                        )
+                    }
+                }
+        }
+    }
+
+    fun updateNeteaseQuality(quality: NeteaseQuality) {
+        _uiState.update { it.copy(settings = it.settings.copy(neteaseQuality = quality)) }
+        NeteaseClient.updatePreferredQuality(quality)
+        persistNow()
+    }
+
+    // ===== Settings =====
+    fun updatePauseOnNoisy(enabled: Boolean) {
+        _uiState.update { it.copy(settings = it.settings.copy(pauseOnNoisy = enabled)) }
+        LivePlaybackConfig.update(_uiState.value.settings)
+        persistNow()
+    }
+
+    fun updateHandleAudioFocus(enabled: Boolean) {
+        _uiState.update { it.copy(settings = it.settings.copy(handleAudioFocus = enabled)) }
+        LivePlaybackConfig.update(_uiState.value.settings)
+        persistNow()
+    }
+
+    private fun persistNow(immediate: Boolean = false) {
+        persistJob?.cancel()
+        persistJob = viewModelScope.launch {
+            if (!immediate) {
+                delay(800L)
+            }
+            val s = _uiState.value
+            val referencedIds = HashSet<String>().apply {
+                addAll(s.favoriteTrackIds)
+                addAll(s.recentTrackIds)
+                s.playlists.forEach { addAll(it.trackIds) }
+                s.playback.currentTrack?.id?.let { add(it) }
+            }
+            val persistedNeteaseTracks = s.neteaseTrackCache.values
+                .filter { it.id in referencedIds }
+                .take(150)
+
+            val snapshot = PersistedBusicData(
+                favoriteTrackIds = s.favoriteTrackIds,
+                recentTrackIds = s.recentTrackIds,
+                playlists = s.playlists,
+                onlineSources = s.onlineSources,
+                onlineTracks = s.onlineTracks,
+                playMode = s.playback.playMode,
+                settings = s.settings,
+                lastTrackId = s.playback.currentTrack?.id,
+                neteaseCookies = NeteaseClient.exportCookies(),
+                neteaseAccount = s.neteaseAccount,
+                neteasePlaylists = s.neteasePlaylists,
+                neteaseDailySongs = s.neteaseDailySongs.take(60),
+                neteaseLikedSongIds = s.neteaseLikedSongIds,
+                neteaseRecommendPlaylists = s.neteaseRecommendPlaylists.take(16),
+                neteaseHomeAlbums = s.neteaseHomeAlbums.take(16),
+                neteasePublicPicks = s.neteasePublicPicks.take(30),
+                neteasePlaylistTracks = s.neteasePlaylistTracks,
+                neteaseCachedTracks = persistedNeteaseTracks,
+                neteaseLibraryTracks = s.neteaseLibraryTracks.take(250)
+            )
+            persistence.save(snapshot)
+        }
+    }
+
+    override fun onCleared() {
+        sleepTimerJob?.cancel()
+        neteaseSearchJob?.cancel()
+        persistJob?.cancel()
+        playerEngine.release()
+        super.onCleared()
+    }
+}
