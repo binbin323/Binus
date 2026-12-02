@@ -57,6 +57,18 @@ object QrCodeGenerator {
         targetSizePx: Int = 512,
         quietZoneModules: Int = 2
     ): ImageBitmap {
+        return encodeToAndroidBitmap(
+            content = content,
+            targetSizePx = targetSizePx,
+            quietZoneModules = quietZoneModules
+        ).asImageBitmap()
+    }
+
+    fun encodeToAndroidBitmap(
+        content: String,
+        targetSizePx: Int = 512,
+        quietZoneModules: Int = 2
+    ): Bitmap {
         val matrix = encodeMatrix(content)
         val dim = matrix.size
         val totalModules = dim + quietZoneModules * 2
@@ -80,7 +92,7 @@ object QrCodeGenerator {
         }
         val bmp = Bitmap.createBitmap(bitmapSize, bitmapSize, Bitmap.Config.ARGB_8888)
         bmp.setPixels(pixels, 0, bitmapSize, 0, 0, bitmapSize, bitmapSize)
-        return bmp.asImageBitmap()
+        return bmp
     }
 
     fun encodeMatrix(content: String): Array<BooleanArray> {

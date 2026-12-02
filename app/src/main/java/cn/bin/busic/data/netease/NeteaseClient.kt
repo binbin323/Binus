@@ -207,6 +207,10 @@ object NeteaseClient {
 
     // ===== PC Login Protocol (SPlayer-Next) =====
 
+    const val NETEASE_ANDROID_PACKAGE = "com.netease.cloudmusic"
+    const val NETEASE_APP_SCHEME = "orpheus://"
+    const val NETEASE_WIDGET_SCHEME = "orpheuswidget://"
+
     suspend fun createQrKey(): NeteaseQrKeyResult = withContext(Dispatchers.IO) {
         val data = JSONObject().put("type", 3)
         val res = sendRequest("/api/login/qrcode/unikey", data, CryptoMode.EAPI)

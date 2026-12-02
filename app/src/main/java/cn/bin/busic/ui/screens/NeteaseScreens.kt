@@ -1,9 +1,18 @@
 package cn.bin.busic.ui.screens
 
-import android.content.ClipData
-import android.content.ClipboardManager
+import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Environment
+import android.provider.MediaStore
 import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -60,9 +69,12 @@ import cn.bin.busic.ui.icons.BusicIcons
 import cn.bin.busic.ui.theme.NeteaseAccent
 import cn.bin.busic.ui.theme.QuickRecentAccent
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
@@ -97,6 +109,8 @@ fun NeteaseLoginDialog(
     onCookieLogin: (String, (Result<NeteaseAccount>) -> Unit) -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
     var tabIndex by remember(show) { mutableIntStateOf(0) }
     var qrRefreshNonce by remember(show) { mutableIntStateOf(0) }
     var qrBitmap by remember(show) { mutableStateOf<ImageBitmap?>(null) }
@@ -106,25 +120,45 @@ fun NeteaseLoginDialog(
     var qrState by remember(show) { mutableStateOf(NeteaseQrState.WAITING) }
     var scannedNickname by remember(show) { mutableStateOf<String?>(null) }
     var scannedAvatar by remember(show) { mutableStateOf<String?>(null) }
-    var copiedLink by remember(show) { mutableStateOf(false) }
+    var appLaunchNotice by remember(show) { mutableStateOf<String?>(null) }
+    var isLaunchingApp by remember(show) { mutableStateOf(false) }
+    var savedQrUri by remember(show) { mutableStateOf<Uri?>(null) }
 
     var cookieInput by remember(show) { mutableStateOf("") }
     var cookieError by remember(show) { mutableStateOf<String?>(null) }
     var isSubmittingCookie by remember(show) { mutableStateOf(false) }
 
-    LaunchedEffect(copiedLink) {
-        if (copiedLink) {
-            delay(1800L)
-            copiedLink = false
+    val resumeCheckSignal = remember(show) { Channel<Unit>(Channel.CONFLATED) }
+
+    // Immediately re-check QR confirmation status when returning from NetEase Cloud Music App
+    DisposableEffect(lifecycleOwner, show, tabIndex) {
+        if (!show || tabIndex != 0) {
+            onDispose { }
+        } else {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    resumeCheckSignal.trySend(Unit)
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose {
+                lifecycleOwner.lifecycle.removeObserver(observer)
+            }
         }
     }
 
     // Live PC NetEase QR generation & polling lifecycle
     LaunchedEffect(show, tabIndex, qrRefreshNonce) {
         if (!show || tabIndex != 0) return@LaunchedEffect
+        val staleUri = savedQrUri
+        if (staleUri != null) {
+            savedQrUri = null
+            withContext(Dispatchers.IO) { deleteSavedQrQuietly(context, staleUri) }
+        }
         qrBitmap = null
         qrUrl = ""
         qrError = null
+        appLaunchNotice = null
         qrState = NeteaseQrState.WAITING
         scannedNickname = null
         scannedAvatar = null
@@ -152,24 +186,33 @@ fun NeteaseLoginDialog(
             return@LaunchedEffect
         }
         qrBitmap = bmp
-        qrStatusText = "请使用网易云音乐 App 扫码登录"
+        qrStatusText = "使用网易云音乐扫码，或点击 APP 登录"
+
+        // Drain any stale resume signal before entering poll loop
+        resumeCheckSignal.tryReceive()
 
         while (isActive && show && tabIndex == 0) {
-            delay(1500L)
+            withTimeoutOrNull(1500L) {
+                resumeCheckSignal.receive()
+            }
             val check = runCatching { NeteaseClient.checkQrStatus(keyData.key) }.getOrNull() ?: continue
             qrState = check.state
             when (check.state) {
                 NeteaseQrState.WAITING -> {
-                    qrStatusText = "请使用网易云音乐 App 扫码登录"
+                    if (appLaunchNotice == null) {
+                        qrStatusText = "使用网易云音乐扫码，或点击 APP 登录"
+                    }
                 }
 
                 NeteaseQrState.SCANNED -> {
+                    appLaunchNotice = null
                     scannedNickname = check.nickname
                     scannedAvatar = check.avatarUrl
-                    qrStatusText = "${check.nickname ?: "已扫码"}，请在手机端点击确认"
+                    qrStatusText = "${check.nickname ?: "已扫码"}，请在网易云音乐中点击确认"
                 }
 
                 NeteaseQrState.EXPIRED -> {
+                    appLaunchNotice = null
                     qrStatusText = "二维码已过期，正在自动刷新…"
                     delay(700L)
                     qrRefreshNonce++
@@ -177,6 +220,12 @@ fun NeteaseLoginDialog(
                 }
 
                 NeteaseQrState.CONFIRMED -> {
+                    appLaunchNotice = null
+                    val cleanupUri = savedQrUri
+                    if (cleanupUri != null) {
+                        savedQrUri = null
+                        withContext(Dispatchers.IO) { deleteSavedQrQuietly(context, cleanupUri) }
+                    }
                     qrStatusText = "登录成功"
                     onQrConfirmed()
                     return@LaunchedEffect
@@ -274,9 +323,13 @@ fun NeteaseLoginDialog(
                     )
                 } else {
                     Text(
-                        text = qrStatusText,
+                        text = appLaunchNotice ?: qrStatusText,
                         style = MiuixTheme.textStyles.footnote1,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        color = if (appLaunchNotice != null) {
+                            MiuixTheme.colorScheme.primary
+                        } else {
+                            MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        },
                         textAlign = TextAlign.Center
                     )
                 }
@@ -289,30 +342,60 @@ fun NeteaseLoginDialog(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 GlassDialogButton(
-                    onClick = {
-                        if (qrUrl.isNotBlank()) {
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            cm?.setPrimaryClip(ClipData.newPlainText("netease_qr_login", qrUrl))
-                            copiedLink = true
-                        }
-                    },
+                    onClick = { qrRefreshNonce++ },
                     role = GlassDialogButtonRole.Normal,
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(
-                        text = if (copiedLink) "已复制链接" else "复制链接",
+                        text = "刷新二维码",
                         style = MiuixTheme.textStyles.button,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1
                     )
                 }
                 GlassDialogButton(
-                    onClick = { qrRefreshNonce++ },
+                    onClick = {
+                        if (isLaunchingApp || qrUrl.isBlank() || qrState == NeteaseQrState.EXPIRED) {
+                            return@GlassDialogButton
+                        }
+                        val targetQrUrl = qrUrl
+                        isLaunchingApp = true
+                        qrError = null
+                        scope.launch {
+                            val previousUri = savedQrUri
+                            val newUri = withContext(Dispatchers.IO) {
+                                deleteSavedQrQuietly(context, previousUri)
+                                saveQrToGallery(context, targetQrUrl)
+                            }
+                            if (newUri != null) {
+                                savedQrUri = newUri
+                            }
+                            val launched = launchNeteaseApp(context)
+                            when {
+                                newUri != null && launched -> {
+                                    appLaunchNotice = "二维码已保存至相册，请在网易云「扫一扫 → 相册」确认登录"
+                                }
+                                newUri != null && !launched -> {
+                                    appLaunchNotice = null
+                                    qrError = "二维码已保存至相册，未检测到网易云音乐 App"
+                                }
+                                launched -> {
+                                    appLaunchNotice = null
+                                    qrError = "二维码保存失败，请使用另一台设备扫码登录"
+                                }
+                                else -> {
+                                    appLaunchNotice = null
+                                    qrError = "未检测到网易云音乐 App，请安装后扫码登录"
+                                }
+                            }
+                            isLaunchingApp = false
+                        }
+                    },
                     role = GlassDialogButtonRole.Primary,
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(
-                        text = "刷新二维码",
+                        text = if (isLaunchingApp) "正在打开…" else "APP 登录",
                         style = MiuixTheme.textStyles.button,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1
@@ -386,6 +469,88 @@ fun NeteaseLoginDialog(
             }
         }
     }
+}
+
+private fun saveQrToGallery(context: Context, qrUrl: String): Uri? {
+    val bitmap = runCatching {
+        QrCodeGenerator.encodeToAndroidBitmap(
+            content = qrUrl,
+            targetSizePx = 768,
+            quietZoneModules = 6
+        )
+    }.getOrNull() ?: return null
+
+    val resolver = context.contentResolver
+    val nowMs = System.currentTimeMillis()
+    val values = ContentValues().apply {
+        put(MediaStore.Images.Media.DISPLAY_NAME, "busic_netease_qr_$nowMs.png")
+        put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+        put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Busic")
+        put(MediaStore.Images.Media.DATE_TAKEN, nowMs)
+        put(MediaStore.Images.Media.IS_PENDING, 1)
+    }
+
+    val uri = runCatching {
+        resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+    }.getOrNull() ?: run {
+        bitmap.recycle()
+        return null
+    }
+
+    val written = runCatching {
+        resolver.openOutputStream(uri)?.use { out ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+        } == true
+    }.getOrDefault(false)
+    bitmap.recycle()
+
+    if (!written) {
+        runCatching { resolver.delete(uri, null, null) }
+        return null
+    }
+
+    val commit = ContentValues().apply {
+        put(MediaStore.Images.Media.IS_PENDING, 0)
+    }
+    runCatching { resolver.update(uri, commit, null, null) }
+    return uri
+}
+
+private fun deleteSavedQrQuietly(context: Context, uri: Uri?) {
+    if (uri == null) return
+    runCatching { context.contentResolver.delete(uri, null, null) }
+}
+
+private fun launchNeteaseApp(context: Context): Boolean {
+    val pm = context.packageManager
+    val candidates = buildList {
+        // 1. Standard launcher intent for com.netease.cloudmusic (cleanly opens native app home)
+        pm.getLaunchIntentForPackage(NeteaseClient.NETEASE_ANDROID_PACKAGE)?.let { launchIntent ->
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            add(launchIntent)
+        }
+        // 2. Fallback URL schemes for alternative NetEase editions
+        add(
+            Intent(Intent.ACTION_VIEW, Uri.parse(NeteaseClient.NETEASE_APP_SCHEME)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        )
+        add(
+            Intent(Intent.ACTION_VIEW, Uri.parse(NeteaseClient.NETEASE_WIDGET_SCHEME)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        )
+    }
+
+    for (intent in candidates) {
+        if (intent.resolveActivity(pm) != null) {
+            if (runCatching { context.startActivity(intent) }.isSuccess) return true
+        }
+    }
+    for (intent in candidates) {
+        if (runCatching { context.startActivity(intent) }.isSuccess) return true
+    }
+    return false
 }
 
 @Composable
