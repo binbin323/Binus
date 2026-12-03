@@ -32,6 +32,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -40,6 +42,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.bin.busic.BusicUiState
 import cn.bin.busic.DetailPage
+import cn.bin.busic.R
+import cn.bin.busic.i18n.AppLanguageOption
+import cn.bin.busic.i18n.BusicLocaleManager
+import cn.bin.busic.i18n.formatTrackCountLabel
+import cn.bin.busic.i18n.localizedAlbum
+import cn.bin.busic.i18n.localizedArtist
 import cn.bin.busic.model.AudioTrack
 import cn.bin.busic.model.NeteaseQuality
 import cn.bin.busic.model.OnlineSourceKind
@@ -105,7 +113,10 @@ fun SearchScreen(
     BackHandler(onBack = onClose)
     val q = state.searchQuery.trim()
     val isNeteaseTab = state.isNeteaseSearchTab
-    val searchTabs = remember { listOf("本地", "网易云") }
+    val searchTabs = listOf(
+        stringResource(R.string.common_local),
+        stringResource(R.string.common_netease)
+    )
 
     LaunchedEffect(q, isNeteaseTab) {
         if (isNeteaseTab) {
@@ -143,7 +154,7 @@ fun SearchScreen(
     Scaffold(
         topBar = {
             GlassTopAppBar(
-                title = "搜索",
+                title = stringResource(R.string.common_search),
                 expandable = false,
                 progressiveBlur = false,
                 backdrop = null,
@@ -154,7 +165,7 @@ fun SearchScreen(
                     ) {
                         Icon(
                             imageVector = BusicIcons.Back,
-                            contentDescription = "返回",
+                            contentDescription = stringResource(R.string.common_back),
                             tint = MiuixTheme.colorScheme.onBackground
                         )
                     }
@@ -187,7 +198,9 @@ fun SearchScreen(
                 TextField(
                     value = state.searchQuery,
                     onValueChange = onQueryChange,
-                    label = if (isNeteaseTab) "搜索网易云歌曲、歌手或专辑" else "搜索歌曲、歌手、专辑或文件夹",
+                    label = stringResource(
+                        if (isNeteaseTab) R.string.search_hint_netease else R.string.search_hint_local
+                    ),
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(
@@ -216,7 +229,7 @@ fun SearchScreen(
                             ) {
                                 Icon(
                                     imageVector = BusicIcons.Clear,
-                                    contentDescription = "清除",
+                                    contentDescription = stringResource(R.string.common_clear),
                                     tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                     modifier = Modifier.size(16.dp)
                                 )
@@ -251,9 +264,11 @@ fun SearchScreen(
                     q.isEmpty() -> {
                         item(key = "ncmSearchHint") {
                             ActionEmptyCard(
-                                title = "网易云搜索",
-                                description = "输入歌名、歌手或专辑即可在线搜索与播放。",
-                                actionLabel = if (state.neteaseAccount == null) "登录网易云" else null,
+                                title = stringResource(R.string.search_netease_title),
+                                description = stringResource(R.string.search_netease_desc),
+                                actionLabel = if (state.neteaseAccount == null) {
+                                    stringResource(R.string.search_netease_login)
+                                } else null,
                                 onActionClick = onOpenNeteaseLogin,
                                 modifier = Modifier.padding(horizontal = 12.dp)
                             )
@@ -263,7 +278,7 @@ fun SearchScreen(
                     state.isSearchingNetease && state.neteaseSearchResults.isEmpty() -> {
                         item(key = "ncmSearching") {
                             BusicCircularLoadingCard(
-                                message = "正在检索「$q」…",
+                                message = stringResource(R.string.search_searching, q),
                                 modifier = Modifier.padding(horizontal = 12.dp)
                             )
                         }
@@ -272,9 +287,9 @@ fun SearchScreen(
                     !state.isSearchingNetease && state.neteaseSearchError != null && state.neteaseSearchResults.isEmpty() -> {
                         item(key = "ncmSearchError") {
                             ActionEmptyCard(
-                                title = "搜索失败",
+                                title = stringResource(R.string.search_failed),
                                 description = state.neteaseSearchError,
-                                actionLabel = "重试",
+                                actionLabel = stringResource(R.string.common_retry),
                                 onActionClick = { onSearchNetease(q) },
                                 modifier = Modifier.padding(horizontal = 12.dp)
                             )
@@ -284,8 +299,8 @@ fun SearchScreen(
                     state.neteaseSearchResults.isEmpty() -> {
                         item(key = "ncmSearchEmpty") {
                             ActionEmptyCard(
-                                title = "未找到相关曲目",
-                                description = "未找到与「$q」匹配的歌曲。",
+                                title = stringResource(R.string.search_no_tracks_title),
+                                description = stringResource(R.string.search_no_tracks_desc, q),
                                 modifier = Modifier.padding(horizontal = 12.dp)
                             )
                         }
@@ -300,7 +315,12 @@ fun SearchScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                SmallTitle(text = "网易云曲目 (${state.neteaseSearchResults.size})")
+                                SmallTitle(
+                                    text = stringResource(
+                                        R.string.search_netease_results,
+                                        state.neteaseSearchResults.size
+                                    )
+                                )
                                 if (state.isSearchingNetease) {
                                     CircularProgressIndicator(
                                         progress = null,
@@ -323,24 +343,26 @@ fun SearchScreen(
             } else if (q.isEmpty()) {
                 item(key = "searchHint") {
                     ActionEmptyCard(
-                        title = "搜索本地音乐",
-                        description = "输入歌曲、歌手或专辑名进行查找。",
+                        title = stringResource(R.string.search_local_title),
+                        description = stringResource(R.string.search_local_desc),
                         modifier = Modifier.padding(horizontal = 12.dp)
                     )
                 }
             } else if (matchedTracks.isEmpty() && matchedAlbums.isEmpty() && matchedFolders.isEmpty()) {
                 item(key = "searchEmpty") {
                     ActionEmptyCard(
-                        title = "未找到匹配内容",
-                        description = "本地未找到与「$q」相关的歌曲。",
-                        actionLabel = "在网易云中搜索",
+                        title = stringResource(R.string.search_local_empty_title),
+                        description = stringResource(R.string.search_local_empty_desc, q),
+                        actionLabel = stringResource(R.string.search_in_netease),
                         onActionClick = { onSelectNeteaseTab(true) },
                         modifier = Modifier.padding(horizontal = 12.dp)
                     )
                 }
             } else {
                 if (matchedTracks.isNotEmpty()) {
-                    item(key = "searchTracksTitle") { SmallTitle(text = "歌曲 (${matchedTracks.size})") }
+                    item(key = "searchTracksTitle") {
+                        SmallTitle(text = stringResource(R.string.search_section_songs, matchedTracks.size))
+                    }
                     groupedTrackItems(
                         tracks = matchedTracks,
                         currentTrackId = state.playback.currentTrack?.id,
@@ -353,7 +375,9 @@ fun SearchScreen(
                 }
 
                 if (matchedAlbums.isNotEmpty()) {
-                    item(key = "searchAlbumsTitle") { SmallTitle(text = "专辑 (${matchedAlbums.size})") }
+                    item(key = "searchAlbumsTitle") {
+                        SmallTitle(text = stringResource(R.string.search_section_albums, matchedAlbums.size))
+                    }
                     item(key = "searchAlbumsCard") {
                         Card(
                             modifier = Modifier
@@ -362,8 +386,12 @@ fun SearchScreen(
                         ) {
                             matchedAlbums.forEach { album ->
                                 ArrowPreference(
-                                    title = album.title,
-                                    summary = "${album.artist} · ${album.tracks.size} 首",
+                                    title = localizedAlbum(album.title),
+                                    summary = stringResource(
+                                        R.string.album_meta_tracks_artist,
+                                        localizedArtist(album.artist),
+                                        formatTrackCountLabel(album.tracks.size)
+                                    ),
                                     startAction = {
                                         TrackArtwork(
                                             trackUri = album.tracks.firstOrNull()?.uri,
@@ -383,7 +411,9 @@ fun SearchScreen(
                 }
 
                 if (matchedFolders.isNotEmpty()) {
-                    item(key = "searchFoldersTitle") { SmallTitle(text = "本地目录 (${matchedFolders.size})") }
+                    item(key = "searchFoldersTitle") {
+                        SmallTitle(text = stringResource(R.string.search_section_folders, matchedFolders.size))
+                    }
                     item(key = "searchFoldersCard") {
                         Card(
                             modifier = Modifier
@@ -393,7 +423,11 @@ fun SearchScreen(
                             matchedFolders.forEach { folder ->
                                 ArrowPreference(
                                     title = folder.name,
-                                    summary = "${folder.tracks.size} 首 · ${folder.path}",
+                                    summary = stringResource(
+                                        R.string.album_meta_tracks_artist,
+                                        formatTrackCountLabel(folder.tracks.size),
+                                        folder.path
+                                    ),
                                     startAction = {
                                         SourceIconBadge(
                                             icon = BusicIcons.FolderFill,
@@ -435,42 +469,50 @@ fun CollectionDetailScreen(
 
     when (page) {
         DetailPage.Favorites -> {
-            title = "我喜欢"
+            title = stringResource(R.string.home_favorites)
             tracks = state.favoriteTracks
-            subtitle = "${tracks.size} 首收藏曲目"
+            subtitle = stringResource(R.string.favorite_count_subtitle, tracks.size)
         }
         DetailPage.Recent -> {
-            title = "最近播放"
+            title = stringResource(R.string.home_recent)
             tracks = state.recentTracks
-            subtitle = "${tracks.size} 条播放记录"
+            subtitle = stringResource(R.string.recent_count_subtitle, tracks.size)
         }
         DetailPage.LocalMusic -> {
-            title = "本地音乐"
+            title = stringResource(R.string.home_local_music)
             tracks = state.localTracks
             subtitle = if (!state.hasAudioPermission) {
-                "未授予本地文件访问权限"
+                stringResource(R.string.detail_permission_missing_summary)
             } else {
-                "${tracks.size} 首本地音频 · ${state.localFolders.size} 个目录"
+                stringResource(R.string.local_summary_tracks_folders, tracks.size, state.localFolders.size)
             }
         }
         is DetailPage.Album -> {
             val album = state.albums.firstOrNull { it.id == page.albumId }
-            title = album?.title ?: "专辑"
+            title = album?.let { localizedAlbum(it.title) } ?: stringResource(R.string.detail_album)
             tracks = album?.tracks.orEmpty()
-            subtitle = if (album != null) "${album.artist} · ${tracks.size} 首" else "0 首"
+            subtitle = if (album != null) {
+                stringResource(
+                    R.string.album_meta_tracks_artist,
+                    localizedArtist(album.artist),
+                    formatTrackCountLabel(tracks.size)
+                )
+            } else {
+                formatTrackCountLabel(0)
+            }
         }
         is DetailPage.Folder -> {
             val folder = state.localFolders.firstOrNull { it.path == page.folderPath }
-            title = folder?.name ?: "本地目录"
+            title = folder?.name ?: stringResource(R.string.detail_folder)
             tracks = folder?.tracks.orEmpty()
             subtitle = folder?.path ?: ""
         }
         is DetailPage.Playlist -> {
             val pl = state.playlists.firstOrNull { it.id == page.playlistId }
             playlistId = pl?.id
-            title = pl?.name ?: "歌单"
+            title = pl?.name ?: stringResource(R.string.detail_playlist)
             tracks = if (pl != null) state.tracksForPlaylist(pl) else emptyList()
-            subtitle = "${tracks.size} 首曲目"
+            subtitle = formatTrackCountLabel(tracks.size)
         }
         else -> {
             title = ""
@@ -494,7 +536,7 @@ fun CollectionDetailScreen(
                     ) {
                         Icon(
                             imageVector = BusicIcons.Back,
-                            contentDescription = "返回",
+                            contentDescription = stringResource(R.string.common_back),
                             tint = MiuixTheme.colorScheme.onBackground
                         )
                     }
@@ -509,7 +551,7 @@ fun CollectionDetailScreen(
                         ) {
                             Icon(
                                 imageVector = BusicIcons.Refresh,
-                                contentDescription = "扫描本地音频",
+                                contentDescription = stringResource(R.string.detail_scan_local),
                                 tint = MiuixTheme.colorScheme.onBackground
                             )
                         }
@@ -520,7 +562,7 @@ fun CollectionDetailScreen(
                         ) {
                             Icon(
                                 imageVector = BusicIcons.Delete,
-                                contentDescription = "清空记录",
+                                contentDescription = stringResource(R.string.detail_clear_history),
                                 tint = MiuixTheme.colorScheme.onBackground
                             )
                         }
@@ -532,7 +574,7 @@ fun CollectionDetailScreen(
                         ) {
                             Icon(
                                 imageVector = BusicIcons.Delete,
-                                contentDescription = "删除歌单",
+                                contentDescription = stringResource(R.string.detail_delete_playlist),
                                 tint = MiuixTheme.colorScheme.error
                             )
                         }
@@ -557,29 +599,34 @@ fun CollectionDetailScreen(
                 item(key = "detailEmpty") {
                     if (page == DetailPage.LocalMusic && state.isScanningLocal) {
                         BusicCircularLoadingCard(
-                            message = "正在扫描本地音频…",
+                            message = stringResource(R.string.detail_scanning_local),
                             modifier = Modifier.padding(horizontal = 12.dp)
                         )
                     } else {
                         ActionEmptyCard(
                             title = if (page == DetailPage.LocalMusic) {
-                                if (!state.hasAudioPermission) "需要文件访问权限" else "暂无本地音频"
+                                stringResource(
+                                    if (!state.hasAudioPermission) R.string.detail_permission_needed
+                                    else R.string.detail_no_local_audio
+                                )
                             } else {
-                                "暂无曲目"
+                                stringResource(R.string.detail_no_tracks)
                             },
                             description = when (page) {
-                                DetailPage.Favorites -> "点击播放页或曲目菜单中的红心即可收藏歌曲。"
-                                DetailPage.Recent -> "播放过的曲目会自动记录在这里。"
-                                DetailPage.LocalMusic -> if (!state.hasAudioPermission) {
-                                    "授予所有文件访问权限后，将自动扫描本地 FLAC、DSD、WAV、APE、MP3 等音频文件。"
-                                } else {
-                                    "将音频文件存入本地存储后，点击重新扫描即可入库。"
-                                }
-                                is DetailPage.Playlist -> "在任意歌曲的更多菜单中选择「添加到歌单」即可加入。"
-                                else -> "该分组下暂无可播放音频。"
+                                DetailPage.Favorites -> stringResource(R.string.detail_empty_favorites)
+                                DetailPage.Recent -> stringResource(R.string.detail_empty_recent)
+                                DetailPage.LocalMusic -> stringResource(
+                                    if (!state.hasAudioPermission) R.string.detail_empty_local_permission
+                                    else R.string.detail_empty_local_rescan
+                                )
+                                is DetailPage.Playlist -> stringResource(R.string.detail_empty_playlist)
+                                else -> stringResource(R.string.detail_empty_default)
                             },
                             actionLabel = if (page == DetailPage.LocalMusic) {
-                                if (!state.hasAudioPermission) "前往授权" else "扫描音频"
+                                stringResource(
+                                    if (!state.hasAudioPermission) R.string.common_go_grant
+                                    else R.string.detail_scan_audio
+                                )
                             } else null,
                             onActionClick = if (page == DetailPage.LocalMusic) {
                                 { if (!state.hasAudioPermission) onRequestPermission() else onRescanLocal() }
@@ -606,7 +653,7 @@ fun CollectionDetailScreen(
                             ) {
                                 Icon(
                                     imageVector = BusicIcons.Delete,
-                                    contentDescription = "移出歌单",
+                                    contentDescription = stringResource(R.string.detail_remove_from_playlist),
                                     tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                     modifier = Modifier.size(16.dp)
                                 )
@@ -635,20 +682,25 @@ fun SettingsScreen(
     onOpenOnlineSources: () -> Unit
 ) {
     BackHandler(onBack = onBack)
+    val context = LocalContext.current
     val scrollBehavior = MiuixScrollBehavior()
     val screenBackdrop = rememberLayerBackdrop(
         backgroundColor = MiuixTheme.colorScheme.surface
     )
-    val playModeLabels = remember { PlayMode.entries.map { it.label } }
-    val sleepTimerLabels = remember { SleepTimerOption.entries.map { it.label } }
-    val sortOrderLabels = remember { TrackSortOrder.entries.map { it.label } }
-    val neteaseQualityLabels = remember { NeteaseQuality.entries.map { it.label } }
+    val playModeLabels = PlayMode.entries.map { stringResource(it.labelRes) }
+    val sleepTimerLabels = SleepTimerOption.entries.map { stringResource(it.labelRes) }
+    val neteaseQualityLabels = NeteaseQuality.entries.map { stringResource(it.labelRes) }
+    val languageLabels = AppLanguageOption.entries.map { stringResource(it.labelRes) }
+    var selectedLanguage by remember(context) {
+        mutableStateOf(BusicLocaleManager.currentSelection(context))
+    }
+    val settingsTitle = stringResource(R.string.common_settings)
 
     Scaffold(
         topBar = {
             GlassTopAppBar(
-                title = "设置",
-                largeTitle = "设置",
+                title = settingsTitle,
+                largeTitle = settingsTitle,
                 expandable = true,
                 progressiveBlur = false,
                 backdrop = null,
@@ -660,7 +712,7 @@ fun SettingsScreen(
                     ) {
                         Icon(
                             imageVector = BusicIcons.Back,
-                            contentDescription = "返回",
+                            contentDescription = stringResource(R.string.common_back),
                             tint = MiuixTheme.colorScheme.onBackground
                         )
                     }
@@ -683,7 +735,7 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item(key = "settingsPlaybackTitle") {
-                SmallTitle(text = "播放设置")
+                SmallTitle(text = stringResource(R.string.settings_section_playback))
             }
 
             item(key = "settingsPlaybackCard") {
@@ -695,21 +747,21 @@ fun SettingsScreen(
                     SwitchPreference(
                         checked = state.settings.pauseOnNoisy,
                         onCheckedChange = onUpdatePauseOnNoisy,
-                        title = "断开音频设备时自动暂停",
-                        summary = "拔出有线耳机或断开蓝牙后停止播放"
+                        title = stringResource(R.string.settings_pause_noisy_title),
+                        summary = stringResource(R.string.settings_pause_noisy_summary)
                     )
                     SwitchPreference(
                         checked = state.settings.handleAudioFocus,
                         onCheckedChange = onUpdateHandleAudioFocus,
-                        title = "遵循系统音频焦点",
-                        summary = "其他应用播放声音时自动暂停或压低音量"
+                        title = stringResource(R.string.settings_audio_focus_title),
+                        summary = stringResource(R.string.settings_audio_focus_summary)
                     )
                     GlassDropdownPreference(
                         items = playModeLabels,
                         selectedIndex = PlayMode.entries.indexOf(state.playback.playMode).coerceAtLeast(0),
                         onSelectedIndexChange = { idx -> onSelectPlayMode(PlayMode.entries[idx]) },
-                        title = "播放模式",
-                        summary = "控制队列播放顺序与循环方式",
+                        title = stringResource(R.string.settings_play_mode_title),
+                        summary = stringResource(R.string.settings_play_mode_summary),
                         backdrop = screenBackdrop,
                         renderInRootScaffold = false
                     )
@@ -717,11 +769,11 @@ fun SettingsScreen(
                         items = sleepTimerLabels,
                         selectedIndex = SleepTimerOption.entries.indexOf(state.sleepTimer.activeOption).coerceAtLeast(0),
                         onSelectedIndexChange = { idx -> onSelectSleepTimer(SleepTimerOption.entries[idx]) },
-                        title = "定时关闭",
+                        title = stringResource(R.string.settings_sleep_timer_title),
                         summary = if (state.sleepTimer.isActive) {
-                            "剩余 ${state.sleepTimer.badgeText}"
+                            stringResource(R.string.sleep_timer_remaining_short, state.sleepTimer.localizedBadgeText())
                         } else {
-                            "到达设定时间后自动停止播放"
+                            stringResource(R.string.settings_sleep_timer_summary)
                         },
                         backdrop = screenBackdrop,
                         renderInRootScaffold = false
@@ -730,21 +782,22 @@ fun SettingsScreen(
                         items = neteaseQualityLabels,
                         selectedIndex = NeteaseQuality.entries.indexOf(state.settings.neteaseQuality).coerceAtLeast(0),
                         onSelectedIndexChange = { idx -> onSelectNeteaseQuality(NeteaseQuality.entries[idx]) },
-                        title = "在线播放音质",
-                        summary = "调整网易云在线播放音质",
+                        title = stringResource(R.string.settings_quality_title),
+                        summary = stringResource(R.string.settings_quality_summary),
                         backdrop = screenBackdrop,
                         renderInRootScaffold = false
                     )
+                    val stemBadge = state.stemConfig.localizedBadgeLabel()
                     ArrowPreference(
-                        title = "人声分轨",
+                        title = stringResource(R.string.settings_stem_title),
                         summary = if (state.stemConfig.enabled) {
-                            "已开启 · ${state.stemConfig.badgeLabel}"
+                            stringResource(R.string.settings_stem_on_summary, stemBadge)
                         } else {
-                            "实时调节人声与伴奏比例"
+                            stringResource(R.string.settings_stem_off_summary)
                         },
                         endActions = {
                             Text(
-                                text = if (state.stemConfig.enabled) state.stemConfig.badgeLabel else "已关闭",
+                                text = if (state.stemConfig.enabled) stemBadge else stringResource(R.string.common_off),
                                 style = MiuixTheme.textStyles.body2,
                                 color = if (state.stemConfig.enabled) {
                                     MiuixTheme.colorScheme.primary
@@ -759,7 +812,7 @@ fun SettingsScreen(
             }
 
             item(key = "settingsLibraryTitle") {
-                SmallTitle(text = "音乐与音源")
+                SmallTitle(text = stringResource(R.string.settings_section_library))
             }
 
             item(key = "settingsLibraryCard") {
@@ -769,11 +822,11 @@ fun SettingsScreen(
                         .padding(horizontal = 12.dp)
                 ) {
                     ArrowPreference(
-                        title = "扫描音频",
+                        title = stringResource(R.string.settings_scan_audio_title),
                         summary = if (!state.hasAudioPermission) {
-                            "未授予文件访问权限"
+                            stringResource(R.string.detail_permission_missing_summary)
                         } else {
-                            "${state.localTracks.size} 首"
+                            formatTrackCountLabel(state.localTracks.size)
                         },
                         startAction = {
                             SourceIconBadge(
@@ -784,11 +837,11 @@ fun SettingsScreen(
                         onClick = onOpenLocalFolders
                     )
                     ArrowPreference(
-                        title = "网易云音乐",
+                        title = stringResource(R.string.common_netease_music),
                         summary = if (state.neteaseAccount != null) {
                             state.neteaseAccount.nickname
                         } else {
-                            "点击登录"
+                            stringResource(R.string.settings_netease_tap_sign_in)
                         },
                         startAction = {
                             SourceIconBadge(
@@ -798,7 +851,10 @@ fun SettingsScreen(
                         },
                         endActions = {
                             Text(
-                                text = if (state.neteaseAccount != null) "已登录" else "未登录",
+                                text = stringResource(
+                                    if (state.neteaseAccount != null) R.string.settings_netease_signed_in
+                                    else R.string.settings_netease_signed_out
+                                ),
                                 style = MiuixTheme.textStyles.body2,
                                 color = if (state.neteaseAccount != null) {
                                     MiuixTheme.colorScheme.primary
@@ -810,11 +866,15 @@ fun SettingsScreen(
                         onClick = onOpenNetease
                     )
                     ArrowPreference(
-                        title = "在线音源管理",
+                        title = stringResource(R.string.settings_online_sources_title),
                         summary = if (state.onlineSources.isEmpty()) {
-                            "支持音频直链、M3U 与 JSON 曲单"
+                            stringResource(R.string.settings_online_sources_empty_summary)
                         } else {
-                            "${state.onlineSources.size} 个音源 · ${state.onlineTracks.size} 首在线曲目"
+                            stringResource(
+                                R.string.online_sources_summary,
+                                state.onlineSources.size,
+                                state.onlineTracks.size
+                            )
                         },
                         startAction = {
                             SourceIconBadge(
@@ -825,13 +885,42 @@ fun SettingsScreen(
                         endActions = {
                             if (state.onlineSources.isNotEmpty()) {
                                 Text(
-                                    text = "${state.onlineSources.size} 个",
+                                    text = stringResource(
+                                        R.string.online_sources_count_short,
+                                        state.onlineSources.size
+                                    ),
                                     style = MiuixTheme.textStyles.body2,
                                     color = MiuixTheme.colorScheme.onSurfaceVariantActions
                                 )
                             }
                         },
                         onClick = onOpenOnlineSources
+                    )
+                }
+            }
+
+            item(key = "settingsGeneralTitle") {
+                SmallTitle(text = stringResource(R.string.settings_section_general))
+            }
+
+            item(key = "settingsGeneralCard") {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                ) {
+                    GlassDropdownPreference(
+                        items = languageLabels,
+                        selectedIndex = AppLanguageOption.entries.indexOf(selectedLanguage).coerceAtLeast(0),
+                        onSelectedIndexChange = { idx ->
+                            val picked = AppLanguageOption.entries[idx]
+                            selectedLanguage = picked
+                            BusicLocaleManager.applySelection(context, picked)
+                        },
+                        title = stringResource(R.string.settings_language_title),
+                        summary = stringResource(R.string.settings_language_summary),
+                        backdrop = screenBackdrop,
+                        renderInRootScaffold = false
                     )
                 }
             }
@@ -852,7 +941,7 @@ fun LocalFoldersScreen(
     Scaffold(
         topBar = {
             GlassTopAppBar(
-                title = "本地目录",
+                title = stringResource(R.string.local_folders_title),
                 expandable = false,
                 progressiveBlur = false,
                 backdrop = null,
@@ -864,7 +953,7 @@ fun LocalFoldersScreen(
                     ) {
                         Icon(
                             imageVector = BusicIcons.Back,
-                            contentDescription = "返回",
+                            contentDescription = stringResource(R.string.common_back),
                             tint = MiuixTheme.colorScheme.onBackground
                         )
                     }
@@ -878,7 +967,7 @@ fun LocalFoldersScreen(
                     ) {
                         Icon(
                             imageVector = BusicIcons.Refresh,
-                            contentDescription = "重新扫描",
+                            contentDescription = stringResource(R.string.local_folders_rescan),
                             tint = MiuixTheme.colorScheme.onBackground
                         )
                     }
@@ -902,9 +991,9 @@ fun LocalFoldersScreen(
             if (!state.hasAudioPermission) {
                 item(key = "permCard") {
                     ActionEmptyCard(
-                        title = "扫描音频",
-                        description = "授予所有文件访问权限后，将自动扫描本地 FLAC、DSD、WAV、APE、MP3、AAC 等音频文件。",
-                        actionLabel = "前往授权",
+                        title = stringResource(R.string.detail_scan_audio),
+                        description = stringResource(R.string.local_folders_grant_desc),
+                        actionLabel = stringResource(R.string.common_go_grant),
                         onActionClick = onRequestPermission,
                         modifier = Modifier.padding(horizontal = 12.dp)
                     )
@@ -912,16 +1001,25 @@ fun LocalFoldersScreen(
             } else if (state.localFolders.isEmpty()) {
                 item(key = "localEmpty") {
                     ActionEmptyCard(
-                        title = if (state.isScanningLocal) "正在扫描音频…" else "未检测到本地音频",
-                        description = "将音乐文件存入本地存储后，点击扫描音频即可入库。",
-                        actionLabel = "扫描音频",
+                        title = stringResource(
+                            if (state.isScanningLocal) R.string.detail_scanning_local
+                            else R.string.detail_no_local_audio
+                        ),
+                        description = stringResource(R.string.local_folders_empty_desc),
+                        actionLabel = stringResource(R.string.detail_scan_audio),
                         onActionClick = onRescan,
                         modifier = Modifier.padding(horizontal = 12.dp)
                     )
                 }
             } else {
                 item(key = "folderTitle") {
-                    SmallTitle(text = "共 ${state.localFolders.size} 个目录 · ${state.localTracks.size} 首音频")
+                    SmallTitle(
+                        text = stringResource(
+                            R.string.local_folders_summary,
+                            state.localFolders.size,
+                            state.localTracks.size
+                        )
+                    )
                 }
                 item(key = "folderCard") {
                     Card(
@@ -932,7 +1030,11 @@ fun LocalFoldersScreen(
                         state.localFolders.forEach { folder ->
                             ArrowPreference(
                                 title = folder.name,
-                                summary = "${folder.tracks.size} 首 · ${folder.path}",
+                                summary = stringResource(
+                                    R.string.album_meta_tracks_artist,
+                                    formatTrackCountLabel(folder.tracks.size),
+                                    folder.path
+                                ),
                                 startAction = {
                                     SourceIconBadge(
                                         icon = BusicIcons.FolderFill,
@@ -965,7 +1067,7 @@ fun OnlineSourcesScreen(
     Scaffold(
         topBar = {
             GlassTopAppBar(
-                title = "在线音源",
+                title = stringResource(R.string.online_sources_title),
                 expandable = false,
                 progressiveBlur = false,
                 backdrop = null,
@@ -977,7 +1079,7 @@ fun OnlineSourcesScreen(
                     ) {
                         Icon(
                             imageVector = BusicIcons.Back,
-                            contentDescription = "返回",
+                            contentDescription = stringResource(R.string.common_back),
                             tint = MiuixTheme.colorScheme.onBackground
                         )
                     }
@@ -990,7 +1092,7 @@ fun OnlineSourcesScreen(
                         ) {
                             Icon(
                                 imageVector = BusicIcons.Refresh,
-                                contentDescription = "全部同步",
+                                contentDescription = stringResource(R.string.online_sources_sync_all),
                                 tint = MiuixTheme.colorScheme.onBackground
                             )
                         }
@@ -1001,7 +1103,7 @@ fun OnlineSourcesScreen(
                     ) {
                         Icon(
                             imageVector = BusicIcons.Add,
-                            contentDescription = "添加在线音源",
+                            contentDescription = stringResource(R.string.online_sources_add),
                             tint = MiuixTheme.colorScheme.onBackground
                         )
                     }
@@ -1024,9 +1126,9 @@ fun OnlineSourcesScreen(
             if (state.onlineSources.isEmpty()) {
                 item(key = "emptyOnline") {
                     ActionEmptyCard(
-                        title = "添加在线音频或歌单",
-                        description = "支持直接输入 HTTP/HTTPS 音频直链（FLAC / MP3 / M4A / OGG）、M3U/M3U8 歌单链接或 JSON 曲单地址。",
-                        actionLabel = "添加在线音源",
+                        title = stringResource(R.string.online_sources_empty_title),
+                        description = stringResource(R.string.online_sources_empty_desc),
+                        actionLabel = stringResource(R.string.online_sources_add),
                         onActionClick = onOpenAddDialog,
                         modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
                     )
@@ -1041,7 +1143,11 @@ fun OnlineSourcesScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         SmallTitle(
-                            text = "已配置 ${state.onlineSources.size} 个音源 · ${state.onlineTracks.size} 首在线曲目"
+                            text = stringResource(
+                                R.string.online_sources_configured,
+                                state.onlineSources.size,
+                                state.onlineTracks.size
+                            )
                         )
                         if (state.isSyncingOnline) {
                             CircularProgressIndicator(
@@ -1084,9 +1190,13 @@ fun OnlineSourcesScreen(
                                     val showErr = !state.isSyncingOnline && src.lastError != null
                                     Text(
                                         text = if (showErr) {
-                                            "同步失败：${src.lastError}"
+                                            stringResource(R.string.online_source_sync_failed, src.lastError.orEmpty())
                                         } else {
-                                            "${src.kind.label} · ${src.trackCount} 首"
+                                            stringResource(
+                                                R.string.online_source_item_summary,
+                                                stringResource(src.kind.labelRes),
+                                                formatTrackCountLabel(src.trackCount)
+                                            )
                                         },
                                         style = MiuixTheme.textStyles.footnote1,
                                         color = if (showErr) {
@@ -1105,7 +1215,7 @@ fun OnlineSourcesScreen(
                                 ) {
                                     Icon(
                                         imageVector = BusicIcons.Refresh,
-                                        contentDescription = "同步",
+                                        contentDescription = stringResource(R.string.common_sync),
                                         tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                         modifier = Modifier.size(18.dp)
                                     )
@@ -1117,7 +1227,7 @@ fun OnlineSourcesScreen(
                                 ) {
                                     Icon(
                                         imageVector = BusicIcons.Delete,
-                                        contentDescription = "删除",
+                                        contentDescription = stringResource(R.string.common_delete),
                                         tint = MiuixTheme.colorScheme.error,
                                         modifier = Modifier.size(18.dp)
                                     )
@@ -1129,7 +1239,9 @@ fun OnlineSourcesScreen(
             }
 
             if (state.onlineTracks.isNotEmpty()) {
-                item(key = "onlineTracksTitle") { SmallTitle(text = "在线曲目 (${state.onlineTracks.size})") }
+                item(key = "onlineTracksTitle") {
+                    SmallTitle(text = stringResource(R.string.online_tracks_section, state.onlineTracks.size))
+                }
                 groupedTrackItems(
                     tracks = state.onlineTracks,
                     currentTrackId = state.playback.currentTrack?.id,
@@ -1155,14 +1267,18 @@ fun SleepTimerBottomSheet(
     GlassBottomSheet(
         show = show,
         backdrop = backdrop,
-        title = if (badgeText.isNotEmpty()) "定时关闭 · 剩余 $badgeText" else "定时关闭",
+        title = if (badgeText.isNotEmpty()) {
+            stringResource(R.string.sleep_timer_title_remaining, badgeText)
+        } else {
+            stringResource(R.string.sleep_timer_title)
+        },
         onDismissRequest = onDismiss
     ) { sheetPadding ->
         Column(modifier = Modifier.padding(sheetPadding)) {
             Card(modifier = Modifier.fillMaxWidth()) {
                 SleepTimerOption.entries.forEach { option ->
                     RadioButtonPreference(
-                        title = option.label,
+                        title = stringResource(option.labelRes),
                         selected = option == activeOption,
                         onClick = { onSelect(option) }
                     )
@@ -1191,16 +1307,17 @@ fun TrackActionBottomSheet(
         onDismissRequest = onDismiss
     ) { sheetPadding ->
         if (track != null) {
+            val localizedAlbumName = localizedAlbum(track.album)
             Column(modifier = Modifier.padding(sheetPadding)) {
                 Text(
-                    text = "${track.artist} · ${track.album} · ${track.formatBadge}",
+                    text = "${localizedArtist(track.artist)} · $localizedAlbumName · ${track.localizedFormatBadge()}",
                     style = MiuixTheme.textStyles.footnote1,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     modifier = Modifier.padding(bottom = 12.dp)
                 )
                 Card(modifier = Modifier.fillMaxWidth()) {
                     ArrowPreference(
-                        title = "下一首播放",
+                        title = stringResource(R.string.track_action_play_next),
                         startAction = {
                             Icon(
                                 imageVector = BusicIcons.Play,
@@ -1214,7 +1331,10 @@ fun TrackActionBottomSheet(
                         onClick = { onPlayNext(track) }
                     )
                     ArrowPreference(
-                        title = if (isFavorite) "取消收藏" else "添加到我喜欢",
+                        title = stringResource(
+                            if (isFavorite) R.string.track_action_remove_favorite
+                            else R.string.track_action_add_favorite
+                        ),
                         startAction = {
                             Icon(
                                 imageVector = if (isFavorite) {
@@ -1235,7 +1355,7 @@ fun TrackActionBottomSheet(
                         }
                     )
                     ArrowPreference(
-                        title = "添加到歌单",
+                        title = stringResource(R.string.track_action_add_playlist),
                         startAction = {
                             Icon(
                                 imageVector = BusicIcons.Playlist,
@@ -1249,8 +1369,8 @@ fun TrackActionBottomSheet(
                         onClick = { onAddToPlaylist(track) }
                     )
                     ArrowPreference(
-                        title = "查看所属专辑",
-                        summary = track.album,
+                        title = stringResource(R.string.track_action_view_album),
+                        summary = localizedAlbumName,
                         startAction = {
                             Icon(
                                 imageVector = BusicIcons.Album,
@@ -1284,13 +1404,13 @@ fun CreatePlaylistDialog(
     GlassDialog(
         show = show,
         backdrop = backdrop,
-        title = "新建歌单",
+        title = stringResource(R.string.dialog_new_playlist_title),
         onDismissRequest = onDismiss
     ) {
         TextField(
             value = name,
             onValueChange = { name = it },
-            label = "输入歌单名称",
+            label = stringResource(R.string.dialog_new_playlist_hint),
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
@@ -1305,7 +1425,7 @@ fun CreatePlaylistDialog(
                 modifier = Modifier.weight(1f)
             ) {
                 Text(
-                    text = "取消",
+                    text = stringResource(R.string.common_cancel),
                     style = MiuixTheme.textStyles.button,
                     fontWeight = FontWeight.Medium
                 )
@@ -1318,7 +1438,7 @@ fun CreatePlaylistDialog(
                 modifier = Modifier.weight(1f)
             ) {
                 Text(
-                    text = "创建",
+                    text = stringResource(R.string.common_create),
                     style = MiuixTheme.textStyles.button,
                     fontWeight = FontWeight.Medium
                 )
@@ -1340,7 +1460,7 @@ fun AddToPlaylistDialog(
     GlassDialog(
         show = track != null,
         backdrop = backdrop,
-        title = "添加到歌单",
+        title = stringResource(R.string.dialog_add_to_playlist_title),
         onDismissRequest = onDismiss
     ) {
         if (track != null) {
@@ -1349,7 +1469,7 @@ fun AddToPlaylistDialog(
                     playlists.forEach { pl ->
                         ArrowPreference(
                             title = pl.name,
-                            summary = "${pl.trackIds.size} 首",
+                            summary = formatTrackCountLabel(pl.trackIds.size),
                             onClick = { onPickPlaylist(pl.id, track.id) }
                         )
                     }
@@ -1359,7 +1479,7 @@ fun AddToPlaylistDialog(
             TextField(
                 value = newName,
                 onValueChange = { newName = it },
-                label = "或输入新歌单名直接加入",
+                label = stringResource(R.string.dialog_add_to_playlist_new_hint),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -1374,7 +1494,7 @@ fun AddToPlaylistDialog(
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(
-                        text = "取消",
+                        text = stringResource(R.string.common_cancel),
                         style = MiuixTheme.textStyles.button,
                         fontWeight = FontWeight.Medium
                     )
@@ -1387,7 +1507,7 @@ fun AddToPlaylistDialog(
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(
-                        text = "新建并加入",
+                        text = stringResource(R.string.dialog_create_and_add),
                         style = MiuixTheme.textStyles.button,
                         fontWeight = FontWeight.Medium
                     )
@@ -1412,12 +1532,12 @@ fun AddOnlineSourceDialog(
     GlassDialog(
         show = show,
         backdrop = backdrop,
-        title = "添加在线音源",
-        summary = "支持音频直链、M3U/M3U8 歌单或 JSON 曲单",
+        title = stringResource(R.string.dialog_add_online_title),
+        summary = stringResource(R.string.dialog_add_online_summary),
         onDismissRequest = onDismiss
     ) {
         TabRowWithContour(
-            tabs = kinds.map { it.label },
+            tabs = kinds.map { stringResource(it.labelRes) },
             selectedTabIndex = kindIndex,
             onTabSelected = { kindIndex = it }
         )
@@ -1425,7 +1545,7 @@ fun AddOnlineSourceDialog(
         TextField(
             value = name,
             onValueChange = { name = it },
-            label = "音源名称（如：私人歌单）",
+            label = stringResource(R.string.dialog_add_online_name_hint),
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
@@ -1433,7 +1553,7 @@ fun AddOnlineSourceDialog(
         TextField(
             value = url,
             onValueChange = { url = it },
-            label = "http(s):// 音频或歌单地址",
+            label = stringResource(R.string.dialog_add_online_url_hint),
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
@@ -1448,7 +1568,7 @@ fun AddOnlineSourceDialog(
                 modifier = Modifier.weight(1f)
             ) {
                 Text(
-                    text = "取消",
+                    text = stringResource(R.string.common_cancel),
                     style = MiuixTheme.textStyles.button,
                     fontWeight = FontWeight.Medium
                 )
@@ -1461,7 +1581,7 @@ fun AddOnlineSourceDialog(
                 modifier = Modifier.weight(1f)
             ) {
                 Text(
-                    text = "添加并同步",
+                    text = stringResource(R.string.dialog_add_and_sync),
                     style = MiuixTheme.textStyles.button,
                     fontWeight = FontWeight.Medium
                 )

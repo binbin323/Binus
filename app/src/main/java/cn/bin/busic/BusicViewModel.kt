@@ -16,6 +16,8 @@ import cn.bin.busic.data.PersistedBusicData
 import cn.bin.busic.data.PersistedPlaybackState
 import cn.bin.busic.data.lyrics.LyricsRepository
 import cn.bin.busic.data.netease.NeteaseClient
+import cn.bin.busic.i18n.AppStrings
+import cn.bin.busic.i18n.isUnknownArtistName
 import cn.bin.busic.model.AlbumGroup
 import cn.bin.busic.model.AudioTrack
 import cn.bin.busic.model.BusicBottomTab
@@ -84,7 +86,9 @@ suspend fun <T> executeWithRetry(
             }
         }
     }
-    throw lastError ?: IllegalStateException("网络请求失败")
+    throw lastError ?: IllegalStateException(
+        AppStrings.get(R.string.error_network_failed, "Network request failed")
+    )
 }
 
 sealed interface DetailPage {
@@ -326,6 +330,7 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
     val playbackProgress: StateFlow<PlaybackProgress> = playerEngine.progress
 
     init {
+        AppStrings.init(application)
         viewModelScope.launch {
             playerEngine.snapshot.collect { snap ->
                 val prevPlayback = _uiState.value.playback
@@ -754,7 +759,7 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
             if (current != null) {
                 val defaultQuery = buildString {
                     append(current.title)
-                    if (current.artist.isNotBlank() && current.artist != "未知歌手") {
+                    if (!isUnknownArtistName(current.artist)) {
                         append(' ')
                         append(current.artist)
                     }
@@ -848,7 +853,10 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update {
                     it.copy(
                         isSearchingLyrics = false,
-                        lyricSearchError = err.message ?: "搜索歌词失败，请稍后重试"
+                        lyricSearchError = err.message ?: AppStrings.get(
+                            R.string.error_search_lyrics_failed,
+                            "Failed to search lyrics. Please try again."
+                        )
                     )
                 }
             }
@@ -908,7 +916,10 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
                 val nextState = if (parsed != null && (parsed.lines.isNotEmpty() || parsed.isPureMusic)) {
                     LyricsLoadState.Ready(parsed)
                 } else {
-                    LyricsLoadState.Empty(track.id, "暂未找到这首歌的歌词")
+                    LyricsLoadState.Empty(
+                        track.id,
+                        AppStrings.get(R.string.error_lyrics_not_found, "No lyrics found for this track")
+                    )
                 }
                 _uiState.update { it.copy(lyricsState = nextState) }
             }.onFailure { err ->
@@ -918,7 +929,10 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         lyricsState = LyricsLoadState.Error(
                             trackId = track.id,
-                            message = err.message ?: "获取歌词失败，请检查网络连接"
+                            message = err.message ?: AppStrings.get(
+                                R.string.error_lyrics_fetch_failed,
+                                "Failed to fetch lyrics. Check your connection."
+                            )
                         )
                     )
                 }
@@ -1128,7 +1142,9 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
         val cleanUrl = url.trim()
         if (cleanUrl.isEmpty()) return
         val cleanName = name.trim().ifEmpty {
-            cleanUrl.substringAfter("://").substringBefore('/').ifEmpty { "在线曲单" }
+            cleanUrl.substringAfter("://").substringBefore('/').ifEmpty {
+                AppStrings.get(R.string.online_default_playlist_name, "Online Playlist")
+            }
         }
         val config = OnlineSourceConfig(
             id = "src_${UUID.randomUUID().toString().take(8)}",
@@ -1379,7 +1395,10 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             isSyncingNetease = false,
-                            neteaseError = err.message ?: "连接网易云服务器失败"
+                            neteaseError = err.message ?: AppStrings.get(
+                                R.string.error_netease_connect_failed,
+                                "Failed to connect to NetEase servers"
+                            )
                         )
                     }
                 }
@@ -1405,7 +1424,10 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
                         _uiState.update {
                             it.copy(
                                 isSyncingNetease = false,
-                                neteaseError = "已扫码确认，但读取网易云账号信息失败"
+                                neteaseError = AppStrings.get(
+                                    R.string.error_netease_qr_account_failed,
+                                    "QR confirmed, but failed to load account profile"
+                                )
                             )
                         }
                     }
@@ -1414,7 +1436,10 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             isSyncingNetease = false,
-                            neteaseError = err.message ?: "网易云登录状态校验失败"
+                            neteaseError = err.message ?: AppStrings.get(
+                                R.string.error_netease_verify_failed,
+                                "Failed to verify NetEase sign-in status"
+                            )
                         )
                     }
                 }
@@ -1495,7 +1520,10 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
                 recResult.exceptionOrNull()?.message
                     ?: albumsResult.exceptionOrNull()?.message
                     ?: picksError?.message
-                    ?: "网络请求失败，请检查网络连接"
+                    ?: AppStrings.get(
+                        R.string.error_network_check,
+                        "Network request failed. Please check your connection."
+                    )
             } else {
                 null
             }
@@ -1562,7 +1590,10 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
                 dailyResult.exceptionOrNull()?.message
                     ?: playlistsResult.exceptionOrNull()?.message
                     ?: recResult.exceptionOrNull()?.message
-                    ?: "连接网易云服务器失败，请检查网络"
+                    ?: AppStrings.get(
+                        R.string.error_netease_connect_check,
+                        "Failed to connect to NetEase servers. Check your network."
+                    )
             } else if (playlistsResult.isFailure && playlists.isEmpty()) {
                 playlistsResult.exceptionOrNull()?.message
             } else {
@@ -1654,7 +1685,10 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update { state ->
                         state.copy(
                             loadingNeteaseAlbumId = if (state.loadingNeteaseAlbumId == albumId) null else state.loadingNeteaseAlbumId,
-                            neteaseError = err.message ?: "加载网易云专辑失败"
+                            neteaseError = err.message ?: AppStrings.get(
+                                R.string.error_netease_album_failed,
+                                "Failed to load NetEase album"
+                            )
                         )
                     }
                 }
@@ -1698,7 +1732,10 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update { state ->
                         state.copy(
                             loadingNeteasePlaylistId = if (state.loadingNeteasePlaylistId == playlistId) null else state.loadingNeteasePlaylistId,
-                            neteaseError = err.message ?: "加载网易云歌单失败"
+                            neteaseError = err.message ?: AppStrings.get(
+                                R.string.error_netease_playlist_failed,
+                                "Failed to load NetEase playlist"
+                            )
                         )
                     }
                 }
@@ -1741,7 +1778,10 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             isSearchingNetease = false,
-                            neteaseSearchError = err.message ?: "网易云搜索失败"
+                            neteaseSearchError = err.message ?: AppStrings.get(
+                                R.string.error_netease_search_failed,
+                                "NetEase search failed"
+                            )
                         )
                     }
                 }

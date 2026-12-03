@@ -66,6 +66,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -76,6 +77,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cn.bin.busic.BusicUiState
 import cn.bin.busic.BusicViewModel
 import cn.bin.busic.DetailPage
+import cn.bin.busic.R
+import cn.bin.busic.i18n.formatTrackCountLabel
+import cn.bin.busic.i18n.localizedArtist
 import cn.bin.busic.model.AudioTrack
 import cn.bin.busic.model.BusicBottomTab
 import cn.bin.busic.model.NeteaseAccount
@@ -701,7 +705,7 @@ private fun BusicRootModals(
             show = state.isSleepTimerSheetOpen,
             backdrop = modalBackdrop,
             activeOption = state.sleepTimer.activeOption,
-            badgeText = state.sleepTimer.badgeText,
+            badgeText = state.sleepTimer.localizedBadgeText(),
             onSelect = viewModel::selectSleepTimer,
             onDismiss = { viewModel.setSleepTimerSheetOpen(false) }
         )
@@ -875,15 +879,15 @@ private fun MainTabsContainer(
             when (state.selectedBottomTab) {
                 BusicBottomTab.HOME -> {
                     GlassTopAppBar(
-                        title = "Busic",
-                        largeTitle = "Busic",
+                        title = stringResource(R.string.app_name),
+                        largeTitle = stringResource(R.string.app_name),
                         progressiveBlur = false,
                         backdrop = null,
                         scrollBehavior = homeScrollBehavior,
                         actions = {
                             if (state.sleepTimer.isActive) {
                                 Text(
-                                    text = state.sleepTimer.badgeText,
+                                    text = state.sleepTimer.localizedBadgeText(),
                                     style = MiuixTheme.textStyles.footnote1,
                                     color = MiuixTheme.colorScheme.primary,
                                     fontWeight = FontWeight.SemiBold,
@@ -896,7 +900,7 @@ private fun MainTabsContainer(
                             ) {
                                 Icon(
                                     imageVector = BusicIcons.Search,
-                                    contentDescription = "搜索",
+                                    contentDescription = stringResource(R.string.common_search),
                                     tint = MiuixTheme.colorScheme.onBackground
                                 )
                             }
@@ -906,7 +910,7 @@ private fun MainTabsContainer(
                             ) {
                                 Icon(
                                     imageVector = BusicIcons.Settings,
-                                    contentDescription = "设置",
+                                    contentDescription = stringResource(R.string.common_settings),
                                     tint = MiuixTheme.colorScheme.onBackground
                                 )
                             }
@@ -915,9 +919,10 @@ private fun MainTabsContainer(
                 }
 
                 BusicBottomTab.MINE -> {
+                    val mineTitle = stringResource(R.string.tab_mine)
                     GlassTopAppBar(
-                        title = "我的",
-                        largeTitle = "我的",
+                        title = mineTitle,
+                        largeTitle = mineTitle,
                         progressiveBlur = false,
                         backdrop = null,
                         scrollBehavior = mineScrollBehavior,
@@ -936,7 +941,7 @@ private fun MainTabsContainer(
                                     } else {
                                         Icon(
                                             imageVector = BusicIcons.Refresh,
-                                            contentDescription = "刷新",
+                                            contentDescription = stringResource(R.string.common_refresh),
                                             tint = MiuixTheme.colorScheme.onBackground
                                         )
                                     }
@@ -948,7 +953,7 @@ private fun MainTabsContainer(
                             ) {
                                 Icon(
                                     imageVector = BusicIcons.Settings,
-                                    contentDescription = "设置",
+                                    contentDescription = stringResource(R.string.common_settings),
                                     tint = MiuixTheme.colorScheme.onBackground
                                 )
                             }
@@ -1099,11 +1104,11 @@ private fun HomeTabContent(
                 .padding(horizontal = 12.dp)
         ) {
             ArrowPreference(
-                title = "本地音乐",
+                title = stringResource(R.string.home_local_music),
                 summary = when {
-                    !hasAudioPermission -> "点击授权扫描"
-                    isScanningLocal -> "扫描中…"
-                    else -> "$localTrackCount 首"
+                    !hasAudioPermission -> stringResource(R.string.home_local_grant_hint)
+                    isScanningLocal -> stringResource(R.string.home_local_scanning)
+                    else -> formatTrackCountLabel(localTrackCount)
                 },
                 startAction = {
                     SourceIconBadge(
@@ -1114,7 +1119,7 @@ private fun HomeTabContent(
                 endActions = {
                     if (!hasAudioPermission) {
                         Text(
-                            text = "去授权",
+                            text = stringResource(R.string.common_grant),
                             style = MiuixTheme.textStyles.body2,
                             color = MiuixTheme.colorScheme.primary
                         )
@@ -1138,11 +1143,11 @@ private fun HomeTabContent(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             QuickEntryTile(
-                title = "每日推荐",
+                title = stringResource(R.string.home_daily_recommend),
                 subtitle = when {
-                    neteaseDailyCount > 0 -> "$neteaseDailyCount 首"
-                    isSyncingNetease -> "加载中…"
-                    else -> "今日推荐"
+                    neteaseDailyCount > 0 -> formatTrackCountLabel(neteaseDailyCount)
+                    isSyncingNetease -> stringResource(R.string.common_loading)
+                    else -> stringResource(R.string.home_daily_subtitle)
                 },
                 icon = BusicIcons.Music,
                 accentColor = NeteaseAccent,
@@ -1157,8 +1162,8 @@ private fun HomeTabContent(
                 modifier = Modifier.weight(1f)
             )
             QuickEntryTile(
-                title = "我喜欢",
-                subtitle = "$favoriteCount 首",
+                title = stringResource(R.string.home_favorites),
+                subtitle = formatTrackCountLabel(favoriteCount),
                 icon = BusicIcons.FavoritesFill,
                 accentColor = QuickFavoritesAccent,
                 highlighted = false,
@@ -1166,8 +1171,8 @@ private fun HomeTabContent(
                 modifier = Modifier.weight(1f)
             )
             QuickEntryTile(
-                title = "最近播放",
-                subtitle = "$recentCount 首",
+                title = stringResource(R.string.home_recent),
+                subtitle = formatTrackCountLabel(recentCount),
                 icon = BusicIcons.Recent,
                 accentColor = QuickRecentAccent,
                 highlighted = false,
@@ -1186,7 +1191,7 @@ private fun HomeTabContent(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                SmallTitle(text = "随时开听")
+                SmallTitle(text = stringResource(R.string.home_quick_picks))
                 IconButton(
                     onClick = {
                         if (homeTracks.size > 1) {
@@ -1209,7 +1214,7 @@ private fun HomeTabContent(
                     } else {
                         Icon(
                             imageVector = BusicIcons.Refresh,
-                            contentDescription = "换一批",
+                            contentDescription = stringResource(R.string.home_refresh_picks),
                             tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             modifier = Modifier.size(18.dp)
                         )
@@ -1220,14 +1225,14 @@ private fun HomeTabContent(
             if (previewList.isEmpty()) {
                 if (isHomeLoading) {
                     BusicCircularLoadingCard(
-                        message = "正在加载推荐…",
+                        message = stringResource(R.string.home_loading_picks),
                         modifier = Modifier.padding(horizontal = 12.dp)
                     )
                 } else if (!homeError.isNullOrBlank()) {
                     ActionEmptyCard(
-                        title = "加载失败",
+                        title = stringResource(R.string.common_load_failed),
                         description = homeError,
-                        actionLabel = "重试",
+                        actionLabel = stringResource(R.string.common_retry),
                         onActionClick = {
                             if (account != null) {
                                 viewModel.syncNeteaseLibrary()
@@ -1260,7 +1265,7 @@ private fun HomeTabContent(
 
         // 4. NetEase Recommended Playlists Carousel
         if (recSlice.isNotEmpty()) {
-            SmallTitle(text = "推荐歌单")
+            SmallTitle(text = stringResource(R.string.home_recommend_playlists))
             LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1269,14 +1274,15 @@ private fun HomeTabContent(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(recSlice, key = { it.id }, contentType = { "mediaShelf" }) { pl ->
+                    val countLabel = if (pl.trackCount > 0) formatTrackCountLabel(pl.trackCount) else null
                     MediaShelfTile(
                         title = pl.name,
                         subtitle = pl.creatorName.ifBlank {
-                            if (pl.trackCount > 0) "${pl.trackCount} 首" else "推荐歌单"
+                            countLabel ?: stringResource(R.string.home_recommend_playlists)
                         },
                         coverUrl = pl.coverUrl,
                         palette = remember(pl.id) { paletteForSeed(pl.name) },
-                        badgeText = if (pl.trackCount > 0) "${pl.trackCount} 首" else null,
+                        badgeText = countLabel,
                         onClick = { viewModel.openNeteasePlaylist(pl) }
                     )
                 }
@@ -1285,7 +1291,7 @@ private fun HomeTabContent(
 
         // 5. NetEase Albums Horizontal Carousel
         if (albumSlice.isNotEmpty()) {
-            SmallTitle(text = "专辑精选")
+            SmallTitle(text = stringResource(R.string.home_featured_albums))
             LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1294,16 +1300,21 @@ private fun HomeTabContent(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(albumSlice, key = { it.id }, contentType = { "mediaShelf" }) { album ->
+                    val artistLabel = localizedArtist(album.artist)
                     MediaShelfTile(
                         title = album.name,
                         subtitle = if (album.trackCount > 0) {
-                            "${album.trackCount} 首 · ${album.artist}"
+                            stringResource(
+                                R.string.album_meta_tracks_artist,
+                                formatTrackCountLabel(album.trackCount),
+                                artistLabel
+                            )
                         } else {
-                            album.artist
+                            artistLabel
                         },
                         coverUrl = album.coverUrl,
                         palette = remember(album.id) { paletteForSeed("${album.name}|${album.artist}") },
-                        badgeText = album.badge,
+                        badgeText = album.localizedBadge(),
                         onClick = { viewModel.openNeteaseAlbum(album) }
                     )
                 }
@@ -1347,7 +1358,7 @@ private fun MineTabContent(
                 if (account != null) {
                     ArrowPreference(
                         title = account.nickname,
-                        summary = if (account.vipType > 0) "黑胶 VIP" else null,
+                        summary = if (account.vipType > 0) stringResource(R.string.mine_vip_badge) else null,
                         startAction = {
                             TrackArtwork(
                                 trackUri = null,
@@ -1365,8 +1376,8 @@ private fun MineTabContent(
                     )
                 } else {
                     ArrowPreference(
-                        title = "登录网易云音乐",
-                        summary = "同步喜欢的音乐与歌单",
+                        title = stringResource(R.string.mine_login_netease_title),
+                        summary = stringResource(R.string.mine_login_netease_summary),
                         startAction = {
                             SourceIconBadge(
                                 icon = BusicIcons.Music,
@@ -1389,7 +1400,7 @@ private fun MineTabContent(
                 ) {
                     ArrowPreference(
                         title = likedPlaylist.name,
-                        summary = "${likedPlaylist.trackCount} 首",
+                        summary = formatTrackCountLabel(likedPlaylist.trackCount),
                         startAction = {
                             TrackArtwork(
                                 trackUri = null,
@@ -1415,8 +1426,8 @@ private fun MineTabContent(
                         .padding(horizontal = 12.dp)
                 ) {
                     ArrowPreference(
-                        title = "我喜欢",
-                        summary = "$favoriteCount 首",
+                        title = stringResource(R.string.home_favorites),
+                        summary = formatTrackCountLabel(favoriteCount),
                         startAction = {
                             SourceIconBadge(
                                 icon = BusicIcons.FavoritesFill,
@@ -1432,7 +1443,7 @@ private fun MineTabContent(
         // 3. NetEase Created Playlists
         if (createdPlaylists.isNotEmpty()) {
             item(key = "mineCreatedTitle") {
-                SmallTitle(text = "创建的歌单")
+                SmallTitle(text = stringResource(R.string.mine_created_playlists))
             }
             item(key = "mineCreatedCard") {
                 Card(
@@ -1443,7 +1454,7 @@ private fun MineTabContent(
                     createdPlaylists.forEach { pl ->
                         ArrowPreference(
                             title = pl.name,
-                            summary = "${pl.trackCount} 首",
+                            summary = formatTrackCountLabel(pl.trackCount),
                             startAction = {
                                 TrackArtwork(
                                     trackUri = null,
@@ -1467,7 +1478,7 @@ private fun MineTabContent(
         // 4. Local Custom Playlists (only shown if user created any)
         if (localPlaylists.isNotEmpty()) {
             item(key = "mineLocalPlaylistsTitle") {
-                SmallTitle(text = "本地歌单")
+                SmallTitle(text = stringResource(R.string.mine_local_playlists))
             }
             item(key = "mineLocalPlaylistsCard") {
                 Card(
@@ -1478,7 +1489,7 @@ private fun MineTabContent(
                     localPlaylists.forEach { pl ->
                         ArrowPreference(
                             title = pl.name,
-                            summary = "${trackCountProvider(pl).size} 首",
+                            summary = formatTrackCountLabel(trackCountProvider(pl).size),
                             startAction = {
                                 SourceIconBadge(
                                     icon = BusicIcons.Playlist,

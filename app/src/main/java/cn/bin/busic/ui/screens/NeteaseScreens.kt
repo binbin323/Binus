@@ -49,6 +49,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.res.stringResource
+import cn.bin.busic.R
+import cn.bin.busic.i18n.AppStrings
 import cn.bin.busic.BusicUiState
 import cn.bin.busic.DetailPage
 import cn.bin.busic.executeWithRetry
@@ -111,11 +114,27 @@ fun NeteaseLoginDialog(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
+    val qrFetchingText = stringResource(R.string.netease_qr_fetching)
+    val qrFetchFailedText = stringResource(R.string.netease_qr_fetch_failed)
+    val qrRenderFailedText = stringResource(R.string.netease_qr_render_failed)
+    val qrWaitingText = stringResource(R.string.netease_qr_waiting)
+    val qrScannedFallbackText = stringResource(R.string.netease_qr_scanned_fallback)
+    val qrExpiredText = stringResource(R.string.netease_qr_expired)
+    val qrConfirmedText = stringResource(R.string.netease_qr_confirmed)
+    val appSavedText = stringResource(R.string.netease_app_saved_launched)
+    val appSavedNoAppText = stringResource(R.string.netease_app_saved_no_app)
+    val appSaveFailedText = stringResource(R.string.netease_app_save_failed)
+    val appNotInstalledText = stringResource(R.string.netease_app_not_installed)
+    val appLaunchingText = stringResource(R.string.netease_app_launching)
+    val appLoginText = stringResource(R.string.netease_app_login)
+    val cookieFailedText = stringResource(R.string.netease_cookie_failed)
+    val cookieVerifyingText = stringResource(R.string.netease_cookie_verifying)
+    val cookieSubmitText = stringResource(R.string.netease_cookie_submit)
     var tabIndex by remember(show) { mutableIntStateOf(0) }
     var qrRefreshNonce by remember(show) { mutableIntStateOf(0) }
     var qrBitmap by remember(show) { mutableStateOf<ImageBitmap?>(null) }
     var qrUrl by remember(show) { mutableStateOf("") }
-    var qrStatusText by remember(show) { mutableStateOf("正在获取二维码…") }
+    var qrStatusText by remember(show) { mutableStateOf(qrFetchingText) }
     var qrError by remember(show) { mutableStateOf<String?>(null) }
     var qrState by remember(show) { mutableStateOf(NeteaseQrState.WAITING) }
     var scannedNickname by remember(show) { mutableStateOf<String?>(null) }
@@ -162,12 +181,12 @@ fun NeteaseLoginDialog(
         qrState = NeteaseQrState.WAITING
         scannedNickname = null
         scannedAvatar = null
-        qrStatusText = "正在获取二维码…"
+        qrStatusText = qrFetchingText
 
         val keyResult = runCatching { executeWithRetry(maxRetries = 2) { NeteaseClient.createQrKey() } }
         val keyData = keyResult.getOrNull()
         if (keyData == null) {
-            qrError = keyResult.exceptionOrNull()?.message ?: "获取二维码失败，请检查网络连接"
+            qrError = keyResult.exceptionOrNull()?.message ?: qrFetchFailedText
             return@LaunchedEffect
         }
 
@@ -182,11 +201,11 @@ fun NeteaseLoginDialog(
             }.getOrNull()
         }
         if (bmp == null) {
-            qrError = "生成二维码图像失败"
+            qrError = qrRenderFailedText
             return@LaunchedEffect
         }
         qrBitmap = bmp
-        qrStatusText = "使用网易云音乐扫码，或点击 APP 登录"
+        qrStatusText = qrWaitingText
 
         // Drain any stale resume signal before entering poll loop
         resumeCheckSignal.tryReceive()
@@ -200,7 +219,7 @@ fun NeteaseLoginDialog(
             when (check.state) {
                 NeteaseQrState.WAITING -> {
                     if (appLaunchNotice == null) {
-                        qrStatusText = "使用网易云音乐扫码，或点击 APP 登录"
+                        qrStatusText = qrWaitingText
                     }
                 }
 
@@ -208,12 +227,16 @@ fun NeteaseLoginDialog(
                     appLaunchNotice = null
                     scannedNickname = check.nickname
                     scannedAvatar = check.avatarUrl
-                    qrStatusText = "${check.nickname ?: "已扫码"}，请在网易云音乐中点击确认"
+                    qrStatusText = AppStrings.get(
+                        R.string.netease_qr_scanned,
+                        check.nickname ?: qrScannedFallbackText,
+                        fallback = "%1\$s — confirm in NetEase Cloud Music"
+                    )
                 }
 
                 NeteaseQrState.EXPIRED -> {
                     appLaunchNotice = null
-                    qrStatusText = "二维码已过期，正在自动刷新…"
+                    qrStatusText = qrExpiredText
                     delay(700L)
                     qrRefreshNonce++
                     return@LaunchedEffect
@@ -226,7 +249,7 @@ fun NeteaseLoginDialog(
                         savedQrUri = null
                         withContext(Dispatchers.IO) { deleteSavedQrQuietly(context, cleanupUri) }
                     }
-                    qrStatusText = "登录成功"
+                    qrStatusText = qrConfirmedText
                     onQrConfirmed()
                     return@LaunchedEffect
                 }
@@ -237,11 +260,14 @@ fun NeteaseLoginDialog(
     GlassDialog(
         show = show,
         backdrop = backdrop,
-        title = "登录网易云音乐",
+        title = stringResource(R.string.netease_login_title),
         onDismissRequest = onDismiss
     ) {
         TabRowWithContour(
-            tabs = listOf("扫码登录", "Cookie 登录"),
+            tabs = listOf(
+                stringResource(R.string.netease_tab_qr),
+                stringResource(R.string.netease_tab_cookie)
+            ),
             selectedTabIndex = tabIndex,
             onTabSelected = { tabIndex = it }
         )
@@ -265,7 +291,7 @@ fun NeteaseLoginDialog(
                         bmp != null -> {
                             Image(
                                 bitmap = bmp,
-                                contentDescription = "网易云 PC 登录二维码",
+                                contentDescription = stringResource(R.string.netease_qr_desc),
                                 contentScale = ContentScale.Fit,
                                 filterQuality = FilterQuality.None,
                                 modifier = Modifier.fillMaxSize()
@@ -274,7 +300,7 @@ fun NeteaseLoginDialog(
 
                         qrError != null -> {
                             Text(
-                                text = "加载失败",
+                                text = stringResource(R.string.common_load_failed),
                                 style = MiuixTheme.textStyles.body2,
                                 color = Color(0xFF888888),
                                 textAlign = TextAlign.Center
@@ -347,7 +373,7 @@ fun NeteaseLoginDialog(
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(
-                        text = "刷新二维码",
+                        text = stringResource(R.string.netease_qr_refresh),
                         style = MiuixTheme.textStyles.button,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1
@@ -373,19 +399,19 @@ fun NeteaseLoginDialog(
                             val launched = launchNeteaseApp(context)
                             when {
                                 newUri != null && launched -> {
-                                    appLaunchNotice = "二维码已保存至相册，请在网易云「扫一扫 → 相册」确认登录"
+                                    appLaunchNotice = appSavedText
                                 }
                                 newUri != null && !launched -> {
                                     appLaunchNotice = null
-                                    qrError = "二维码已保存至相册，未检测到网易云音乐 App"
+                                    qrError = appSavedNoAppText
                                 }
                                 launched -> {
                                     appLaunchNotice = null
-                                    qrError = "二维码保存失败，请使用另一台设备扫码登录"
+                                    qrError = appSaveFailedText
                                 }
                                 else -> {
                                     appLaunchNotice = null
-                                    qrError = "未检测到网易云音乐 App，请安装后扫码登录"
+                                    qrError = appNotInstalledText
                                 }
                             }
                             isLaunchingApp = false
@@ -395,7 +421,7 @@ fun NeteaseLoginDialog(
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(
-                        text = if (isLaunchingApp) "正在打开…" else "APP 登录",
+                        text = if (isLaunchingApp) appLaunchingText else appLoginText,
                         style = MiuixTheme.textStyles.button,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1
@@ -404,7 +430,7 @@ fun NeteaseLoginDialog(
             }
         } else {
             Text(
-                text = "粘贴包含 MUSIC_U 的 Cookie",
+                text = stringResource(R.string.netease_cookie_hint),
                 style = MiuixTheme.textStyles.footnote1,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary
             )
@@ -439,7 +465,7 @@ fun NeteaseLoginDialog(
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(
-                        text = "取消",
+                        text = stringResource(R.string.common_cancel),
                         style = MiuixTheme.textStyles.button,
                         fontWeight = FontWeight.Medium
                     )
@@ -452,7 +478,7 @@ fun NeteaseLoginDialog(
                             onCookieLogin(cookieInput) { res ->
                                 isSubmittingCookie = false
                                 res.onFailure { err ->
-                                    cookieError = err.message ?: "Cookie 登录失败"
+                                    cookieError = err.message ?: cookieFailedText
                                 }
                             }
                         }
@@ -461,7 +487,7 @@ fun NeteaseLoginDialog(
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(
-                        text = if (isSubmittingCookie) "验证中…" else "验证登录",
+                        text = if (isSubmittingCookie) cookieVerifyingText else cookieSubmitText,
                         style = MiuixTheme.textStyles.button,
                         fontWeight = FontWeight.Medium
                     )
@@ -571,8 +597,8 @@ fun NeteaseScreen(
     Scaffold(
         topBar = {
             GlassTopAppBar(
-                title = "网易云音乐",
-                largeTitle = "网易云音乐",
+                title = stringResource(R.string.common_netease_music),
+                largeTitle = stringResource(R.string.common_netease_music),
                 expandable = true,
                 progressiveBlur = false,
                 backdrop = null,
@@ -584,7 +610,7 @@ fun NeteaseScreen(
                     ) {
                         Icon(
                             imageVector = BusicIcons.Back,
-                            contentDescription = "返回",
+                            contentDescription = stringResource(R.string.common_back),
                             tint = MiuixTheme.colorScheme.onBackground
                         )
                     }
@@ -596,7 +622,7 @@ fun NeteaseScreen(
                     ) {
                         Icon(
                             imageVector = BusicIcons.Search,
-                            contentDescription = "网易云搜索",
+                            contentDescription = stringResource(R.string.search_netease_title),
                             tint = MiuixTheme.colorScheme.onBackground
                         )
                     }
@@ -607,7 +633,7 @@ fun NeteaseScreen(
                         ) {
                             Icon(
                                 imageVector = BusicIcons.Refresh,
-                                contentDescription = "同步曲库",
+                                contentDescription = stringResource(R.string.netease_sync_library),
                                 tint = MiuixTheme.colorScheme.onBackground
                             )
                         }
@@ -632,11 +658,11 @@ fun NeteaseScreen(
             if (account == null) {
                 item(key = "ncmLoginPrompt") {
                     ActionEmptyCard(
-                        title = "登录网易云音乐",
-                        description = "登录后可同步个人歌单、喜欢的音乐与每日推荐。",
-                        actionLabel = "登录",
+                        title = stringResource(R.string.netease_login_title),
+                        description = stringResource(R.string.netease_prompt_desc),
+                        actionLabel = stringResource(R.string.netease_sign_in),
                         onActionClick = onOpenLogin,
-                        secondaryLabel = "搜索",
+                        secondaryLabel = stringResource(R.string.common_search),
                         onSecondaryClick = onOpenCloudSearch,
                         modifier = Modifier.padding(horizontal = 12.dp)
                     )
@@ -682,7 +708,7 @@ fun NeteaseScreen(
                                 )
                                 if (account.vipType > 0) {
                                     Text(
-                                        text = "黑胶 VIP",
+                                        text = stringResource(R.string.mine_vip_badge),
                                         style = MiuixTheme.textStyles.footnote1,
                                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                         maxLines = 1
@@ -713,7 +739,11 @@ fun NeteaseScreen(
                                 )
                                 Spacer(modifier = Modifier.width(5.dp))
                                 Text(
-                                    text = if (state.isSyncingNetease) "同步中…" else "同步歌单",
+                                    text = if (state.isSyncingNetease) {
+                                        stringResource(R.string.netease_syncing)
+                                    } else {
+                                        stringResource(R.string.netease_sync_playlists)
+                                    },
                                     style = actionBtnTextStyle,
                                     color = MiuixTheme.colorScheme.onPrimary,
                                     maxLines = 1,
@@ -729,7 +759,7 @@ fun NeteaseScreen(
                                 modifier = Modifier.height(36.dp)
                             ) {
                                 Text(
-                                    text = "退出登录",
+                                    text = stringResource(R.string.netease_sign_out),
                                     style = actionBtnTextStyle,
                                     color = MiuixTheme.colorScheme.error,
                                     maxLines = 1,
@@ -759,7 +789,7 @@ fun NeteaseScreen(
             }
 
             item(key = "ncmDiscoveryTitle") {
-                SmallTitle(text = "云端探索")
+                SmallTitle(text = stringResource(R.string.netease_section_discover))
             }
 
             item(key = "ncmDiscoveryCard") {
@@ -770,11 +800,11 @@ fun NeteaseScreen(
                 ) {
                     if (account != null) {
                         ArrowPreference(
-                            title = "每日推荐",
+                            title = stringResource(R.string.home_daily_recommend),
                             summary = if (state.neteaseDailySongs.isNotEmpty()) {
-                                "今日 ${state.neteaseDailySongs.size} 首专属推荐曲目"
+                                stringResource(R.string.netease_daily_count_summary, state.neteaseDailySongs.size)
                             } else {
-                                "根据你的听歌记录每日更新"
+                                stringResource(R.string.netease_daily_default_summary)
                             },
                             startAction = {
                                 SourceIconBadge(
@@ -786,8 +816,8 @@ fun NeteaseScreen(
                         )
                     }
                     ArrowPreference(
-                        title = "网易云搜索",
-                        summary = "搜索歌曲、歌手或专辑",
+                        title = stringResource(R.string.search_netease_title),
+                        summary = stringResource(R.string.netease_search_summary),
                         startAction = {
                             SourceIconBadge(
                                 icon = BusicIcons.Search,
@@ -798,8 +828,8 @@ fun NeteaseScreen(
                     )
                     if (account == null) {
                         ArrowPreference(
-                            title = "登录账号",
-                            summary = "扫码或 Cookie 登录",
+                            title = stringResource(R.string.netease_account_login_title),
+                            summary = stringResource(R.string.netease_account_login_summary),
                             startAction = {
                                 SourceIconBadge(
                                     icon = BusicIcons.QrCode,
@@ -816,9 +846,9 @@ fun NeteaseScreen(
                 item(key = "ncmPlaylistsTitle") {
                     SmallTitle(
                         text = if (state.isSyncingNetease && state.neteasePlaylists.isEmpty()) {
-                            "正在同步网易云歌单…"
+                            stringResource(R.string.netease_playlists_syncing)
                         } else {
-                            "我的网易云歌单 (${state.neteasePlaylists.size})"
+                            stringResource(R.string.netease_my_playlists, state.neteasePlaylists.size)
                         }
                     )
                 }
@@ -827,14 +857,18 @@ fun NeteaseScreen(
                     item(key = "ncmPlaylistsEmpty") {
                         if (state.isSyncingNetease) {
                             BusicCircularLoadingCard(
-                                message = "正在同步网易云歌单…",
+                                message = stringResource(R.string.netease_playlists_syncing),
                                 modifier = Modifier.padding(horizontal = 12.dp)
                             )
                         } else {
                             ActionEmptyCard(
-                                title = if (!state.neteaseError.isNullOrBlank()) "加载失败" else "暂无网易云歌单",
-                                description = state.neteaseError ?: "点击上方「同步歌单」重新拉取账号歌单。",
-                                actionLabel = "立即同步",
+                                title = if (!state.neteaseError.isNullOrBlank()) {
+                                    stringResource(R.string.common_load_failed)
+                                } else {
+                                    stringResource(R.string.netease_no_playlists)
+                                },
+                                description = state.neteaseError ?: stringResource(R.string.netease_no_playlists_desc),
+                                actionLabel = stringResource(R.string.netease_sync_now),
                                 onActionClick = onSyncLibrary,
                                 modifier = Modifier.padding(horizontal = 12.dp)
                             )
@@ -851,7 +885,7 @@ fun NeteaseScreen(
                                 ArrowPreference(
                                     title = pl.name,
                                     summary = buildString {
-                                        append("${pl.trackCount} 首")
+                                        append(stringResource(R.string.track_count, pl.trackCount))
                                         if (pl.creatorName.isNotBlank()) {
                                             append(" · ")
                                             append(pl.creatorName)
@@ -900,28 +934,44 @@ fun NeteaseTracksScreen(
 
     when (page) {
         DetailPage.NeteaseDaily -> {
-            title = "每日推荐"
+            title = stringResource(R.string.home_daily_recommend)
             tracks = state.neteaseDailySongs
             isLoading = state.isSyncingNetease
-            subtitle = if (tracks.isNotEmpty()) "${tracks.size} 首网易云每日推荐" else "网易云个性化每日推荐"
+            subtitle = if (tracks.isNotEmpty()) {
+                stringResource(R.string.netease_daily_detail_count, tracks.size)
+            } else {
+                stringResource(R.string.netease_daily_detail_default)
+            }
         }
 
         is DetailPage.NeteasePlaylist -> {
             title = page.title
             tracks = state.neteasePlaylistTracks[page.playlistId].orEmpty()
             isLoading = state.loadingNeteasePlaylistId == page.playlistId
-            subtitle = if (tracks.isNotEmpty()) "${tracks.size} 首网易云曲目" else "网易云歌单"
+            subtitle = if (tracks.isNotEmpty()) {
+                stringResource(R.string.netease_playlist_detail_count, tracks.size)
+            } else {
+                stringResource(R.string.netease_playlist_default)
+            }
         }
 
         is DetailPage.NeteaseAlbum -> {
             title = page.title
             tracks = state.neteaseAlbumTracks[page.albumId].orEmpty()
             isLoading = state.loadingNeteaseAlbumId == page.albumId
-            subtitle = if (tracks.isNotEmpty()) "${page.artist} · ${tracks.size} 首" else page.artist
+            subtitle = if (tracks.isNotEmpty()) {
+                stringResource(
+                    R.string.album_meta_tracks_artist,
+                    page.artist,
+                    stringResource(R.string.track_count, tracks.size)
+                )
+            } else {
+                page.artist
+            }
         }
 
         else -> {
-            title = "网易云音乐"
+            title = stringResource(R.string.common_netease_music)
             tracks = emptyList()
             isLoading = false
             subtitle = ""
@@ -943,7 +993,7 @@ fun NeteaseTracksScreen(
                     ) {
                         Icon(
                             imageVector = BusicIcons.Back,
-                            contentDescription = "返回",
+                            contentDescription = stringResource(R.string.common_back),
                             tint = MiuixTheme.colorScheme.onBackground
                         )
                     }
@@ -962,7 +1012,7 @@ fun NeteaseTracksScreen(
                         } else {
                             Icon(
                                 imageVector = BusicIcons.Refresh,
-                                contentDescription = "刷新",
+                                contentDescription = stringResource(R.string.common_refresh),
                                 tint = MiuixTheme.colorScheme.onBackground
                             )
                         }
@@ -1012,7 +1062,7 @@ fun NeteaseTracksScreen(
             } else if (isLoading) {
                 item(key = "ncmTracksLoading") {
                     BusicCircularLoadingCard(
-                        message = "正在加载曲目…",
+                        message = stringResource(R.string.netease_loading_tracks),
                         modifier = Modifier.padding(horizontal = 12.dp)
                     )
                 }
@@ -1020,17 +1070,22 @@ fun NeteaseTracksScreen(
                 item(key = "ncmTracksEmpty") {
                     ActionEmptyCard(
                         title = when {
-                            state.neteaseAccount == null && page == DetailPage.NeteaseDaily -> "需要登录网易云账号"
-                            !state.neteaseError.isNullOrBlank() -> "加载失败"
-                            else -> "暂无曲目"
+                            state.neteaseAccount == null && page == DetailPage.NeteaseDaily ->
+                                stringResource(R.string.netease_daily_login_required)
+                            !state.neteaseError.isNullOrBlank() -> stringResource(R.string.common_load_failed)
+                            else -> stringResource(R.string.detail_no_tracks)
                         },
                         description = when {
                             !state.neteaseError.isNullOrBlank() -> state.neteaseError
                             state.neteaseAccount == null && page == DetailPage.NeteaseDaily ->
-                                "登录网易云账号后获取每日推荐。"
-                            else -> "点击刷新以重新加载。"
+                                stringResource(R.string.netease_daily_login_desc)
+                            else -> stringResource(R.string.netease_reload_hint)
                         },
-                        actionLabel = if (state.neteaseAccount == null && page == DetailPage.NeteaseDaily) "立即登录" else "重新加载",
+                        actionLabel = if (state.neteaseAccount == null && page == DetailPage.NeteaseDaily) {
+                            stringResource(R.string.netease_sign_in_now)
+                        } else {
+                            stringResource(R.string.common_reload)
+                        },
                         onActionClick = {
                             if (state.neteaseAccount == null && page == DetailPage.NeteaseDaily) {
                                 onOpenLogin()

@@ -35,11 +35,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cn.bin.busic.R
+import cn.bin.busic.i18n.isUnknownArtistName
+import cn.bin.busic.i18n.localizedAlbum
+import cn.bin.busic.i18n.localizedArtist
 import cn.bin.busic.model.AudioTrack
 import cn.bin.busic.model.LyricAlignment
 import cn.bin.busic.model.LyricBackgroundStyle
@@ -99,7 +104,7 @@ fun LyricsSettingsBottomSheet(
         show = show,
         backdrop = backdrop,
         progressiveBlur = false,
-        title = "歌词设置",
+        title = stringResource(R.string.lyric_settings_title),
         onDismissRequest = onDismiss
     ) { sheetPadding ->
         Column(
@@ -122,7 +127,7 @@ fun LyricsSettingsBottomSheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "时间轴偏移",
+                        text = stringResource(R.string.lyric_offset_title),
                         style = MiuixTheme.textStyles.body2,
                         fontWeight = FontWeight.SemiBold,
                         color = MiuixTheme.colorScheme.onSurface
@@ -146,7 +151,11 @@ fun LyricsSettingsBottomSheet(
                 ) {
                     OffsetStepButton("-0.5s", Modifier.weight(1f)) { onAdjustOffset(-500L) }
                     OffsetStepButton("-0.1s", Modifier.weight(1f)) { onAdjustOffset(-100L) }
-                    OffsetStepButton("重置", Modifier.weight(1f), highlighted = offsetMs != 0L) { onResetOffset() }
+                    OffsetStepButton(
+                        stringResource(R.string.common_reset),
+                        Modifier.weight(1f),
+                        highlighted = offsetMs != 0L
+                    ) { onResetOffset() }
                     OffsetStepButton("+0.1s", Modifier.weight(1f)) { onAdjustOffset(100L) }
                     OffsetStepButton("+0.5s", Modifier.weight(1f)) { onAdjustOffset(500L) }
                 }
@@ -158,8 +167,8 @@ fun LyricsSettingsBottomSheet(
                 insideMargin = PaddingValues(14.dp)
             ) {
                 OptionPillRow(
-                    label = "背景风格",
-                    options = LyricBackgroundStyle.entries.map { it.label },
+                    label = stringResource(R.string.lyric_bg_style_label),
+                    options = LyricBackgroundStyle.entries.map { stringResource(it.labelRes) },
                     selectedIndex = LyricBackgroundStyle.entries.indexOf(settings.backgroundStyle),
                     onSelect = { idx ->
                         onUpdateSettings { it.copy(backgroundStyle = LyricBackgroundStyle.entries[idx]) }
@@ -167,8 +176,8 @@ fun LyricsSettingsBottomSheet(
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 OptionPillRow(
-                    label = "文字对齐",
-                    options = LyricAlignment.entries.map { it.label },
+                    label = stringResource(R.string.lyric_alignment_label),
+                    options = LyricAlignment.entries.map { stringResource(it.labelRes) },
                     selectedIndex = LyricAlignment.entries.indexOf(settings.alignment),
                     onSelect = { idx ->
                         onUpdateSettings { it.copy(alignment = LyricAlignment.entries[idx]) }
@@ -176,8 +185,8 @@ fun LyricsSettingsBottomSheet(
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 OptionPillRow(
-                    label = "字号大小",
-                    options = LyricFontSize.entries.map { it.label },
+                    label = stringResource(R.string.lyric_font_size_label),
+                    options = LyricFontSize.entries.map { stringResource(it.labelRes) },
                     selectedIndex = LyricFontSize.entries.indexOf(settings.fontSize),
                     onSelect = { idx ->
                         onUpdateSettings { it.copy(fontSize = LyricFontSize.entries[idx]) }
@@ -185,8 +194,8 @@ fun LyricsSettingsBottomSheet(
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 OptionPillRow(
-                    label = "底部播控",
-                    options = LyricBottomControlStyle.entries.map { it.label },
+                    label = stringResource(R.string.lyric_bottom_controls_label),
+                    options = LyricBottomControlStyle.entries.map { stringResource(it.labelRes) },
                     selectedIndex = LyricBottomControlStyle.entries.indexOf(settings.bottomControlStyle),
                     onSelect = { idx ->
                         onUpdateSettings { it.copy(bottomControlStyle = LyricBottomControlStyle.entries[idx]) }
@@ -201,24 +210,24 @@ fun LyricsSettingsBottomSheet(
                     onCheckedChange = { enabled ->
                         onUpdateSettings { it.copy(enableWordKaraoke = enabled) }
                     },
-                    title = "逐字歌词推进",
-                    summary = "按演唱进度平滑高亮"
+                    title = stringResource(R.string.lyric_word_karaoke_title),
+                    summary = stringResource(R.string.lyric_word_karaoke_summary)
                 )
                 SwitchPreference(
                     checked = settings.enableDepthBlur,
                     onCheckedChange = { enabled ->
                         onUpdateSettings { it.copy(enableDepthBlur = enabled) }
                     },
-                    title = "非当前行景深模糊",
-                    summary = "远行柔和虚化，拖动浏览时自动清晰"
+                    title = stringResource(R.string.lyric_depth_blur_title),
+                    summary = stringResource(R.string.lyric_depth_blur_summary)
                 )
                 SwitchPreference(
                     checked = settings.showCoverPreviewLyric,
                     onCheckedChange = { enabled ->
                         onUpdateSettings { it.copy(showCoverPreviewLyric = enabled) }
                     },
-                    title = "封面页单行预览歌词",
-                    summary = "在封面下方展示当前演唱句"
+                    title = stringResource(R.string.lyric_cover_preview_title),
+                    summary = stringResource(R.string.lyric_cover_preview_summary)
                 )
             }
 
@@ -237,7 +246,7 @@ fun LyricsSettingsBottomSheet(
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(
-                        text = "搜索匹配歌词",
+                        text = stringResource(R.string.lyric_action_match),
                         style = MiuixTheme.textStyles.button,
                         color = MiuixTheme.colorScheme.onPrimary,
                         fontSize = 13.sp,
@@ -257,7 +266,7 @@ fun LyricsSettingsBottomSheet(
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(
-                        text = "重新加载",
+                        text = stringResource(R.string.common_reload),
                         style = MiuixTheme.textStyles.button,
                         color = MiuixTheme.colorScheme.onSecondaryContainer,
                         fontSize = 13.sp,
@@ -285,7 +294,10 @@ fun LyricsSettingsBottomSheet(
                         modifier = Modifier.weight(1f)
                     ) {
                         Text(
-                            text = if (copiedFeedback) "已复制全部歌词" else "复制全部歌词",
+                            text = stringResource(
+                                if (copiedFeedback) R.string.lyric_action_copied_all
+                                else R.string.lyric_action_copy_all
+                            ),
                             style = MiuixTheme.textStyles.button,
                             color = MiuixTheme.colorScheme.onSecondaryContainer,
                             fontSize = 13.sp,
@@ -306,7 +318,7 @@ fun LyricsSettingsBottomSheet(
                         modifier = Modifier.weight(1f)
                     ) {
                         Text(
-                            text = "恢复默认匹配",
+                            text = stringResource(R.string.lyric_action_reset_match),
                             style = MiuixTheme.textStyles.button,
                             color = MiuixTheme.colorScheme.error,
                             fontSize = 13.sp,
@@ -335,7 +347,7 @@ fun LyricsMatchBottomSheet(
     val defaultQuery = remember(currentTrack.id) {
         buildString {
             append(currentTrack.title)
-            if (currentTrack.artist.isNotBlank() && currentTrack.artist != "未知歌手") {
+            if (!isUnknownArtistName(currentTrack.artist)) {
                 append(' ')
                 append(currentTrack.artist)
             }
@@ -347,7 +359,7 @@ fun LyricsMatchBottomSheet(
         show = show,
         backdrop = backdrop,
         progressiveBlur = false,
-        title = "搜索匹配歌词",
+        title = stringResource(R.string.lyric_match_title),
         onDismissRequest = onDismiss
     ) { sheetPadding ->
         Column(
@@ -366,7 +378,7 @@ fun LyricsMatchBottomSheet(
                 TextField(
                     value = query,
                     onValueChange = { query = it },
-                    label = "输入歌名或歌手搜索网易云歌词",
+                    label = stringResource(R.string.lyric_match_hint),
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { onSearch(query) }),
@@ -380,7 +392,7 @@ fun LyricsMatchBottomSheet(
                     insideMargin = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
                 ) {
                     Text(
-                        text = "搜索",
+                        text = stringResource(R.string.common_search),
                         style = MiuixTheme.textStyles.button,
                         color = MiuixTheme.colorScheme.onPrimary,
                         fontSize = 13.sp
@@ -402,7 +414,7 @@ fun LyricsMatchBottomSheet(
                         ) {
                             CircularProgressIndicator(progress = null, size = 26.dp, strokeWidth = 2.8.dp)
                             Text(
-                                text = "正在搜索网易云歌词…",
+                                text = stringResource(R.string.lyric_match_searching),
                                 style = MiuixTheme.textStyles.footnote1,
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                             )
@@ -433,7 +445,7 @@ fun LyricsMatchBottomSheet(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "输入关键词后点击搜索以选择最匹配的歌词版本",
+                            text = stringResource(R.string.lyric_match_empty_hint),
                             style = MiuixTheme.textStyles.body2,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                         )
@@ -492,7 +504,7 @@ fun LyricsMatchBottomSheet(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "${candidate.artist} · ${candidate.album} · ${candidate.durationText}",
+                                        text = "${localizedArtist(candidate.artist)} · ${localizedAlbum(candidate.album)} · ${candidate.durationText}",
                                         style = MiuixTheme.textStyles.footnote1,
                                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                         maxLines = 1,
@@ -507,7 +519,7 @@ fun LyricsMatchBottomSheet(
                                             .padding(horizontal = 8.dp, vertical = 3.dp)
                                     ) {
                                         Text(
-                                            text = "当前",
+                                            text = stringResource(R.string.common_current),
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             color = MiuixTheme.colorScheme.primary
@@ -536,12 +548,12 @@ fun QueueBottomSheet(
         show = show,
         backdrop = backdrop,
         progressiveBlur = false,
-        title = "当前播放队列 (${playback.queue.size})",
+        title = stringResource(R.string.queue_sheet_title, playback.queue.size),
         onDismissRequest = onDismiss
     ) { sheetPadding ->
         if (playback.queue.isEmpty()) {
             Text(
-                text = "当前队列为空",
+                text = stringResource(R.string.queue_sheet_empty),
                 style = MiuixTheme.textStyles.body2,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 modifier = Modifier
@@ -609,7 +621,7 @@ fun QueueBottomSheet(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "${item.artist} · ${item.formatBadge}",
+                                    text = "${localizedArtist(item.artist)} · ${item.localizedFormatBadge()}",
                                     style = MiuixTheme.textStyles.footnote1,
                                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                     maxLines = 1,
@@ -624,7 +636,7 @@ fun QueueBottomSheet(
                             ) {
                                 Icon(
                                     imageVector = BusicIcons.Close,
-                                    contentDescription = "移出队列",
+                                    contentDescription = stringResource(R.string.queue_remove_item),
                                     tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                                     modifier = Modifier.size(16.dp)
                                 )

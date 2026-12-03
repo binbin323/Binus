@@ -89,6 +89,9 @@ import cn.bin.busic.data.AlbumArtCache
 import cn.bin.busic.model.AudioTrack
 import cn.bin.busic.model.LyricAlignment
 import cn.bin.busic.model.LyricLine
+import androidx.compose.ui.res.stringResource
+import cn.bin.busic.R
+import cn.bin.busic.i18n.localizedArtist
 import cn.bin.busic.model.LyricSecondaryMode
 import cn.bin.busic.model.LyricWord
 import cn.bin.busic.model.LyricsDisplaySettings
@@ -370,20 +373,26 @@ fun CoverSingleLineLyricPreview(
         offsetMs = lyricOffsetMs
     )
 
-    val previewState by remember(track.id, lyricsState, enableWordKaraoke) {
+    val trackArtistLabel = localizedArtist(track.artist)
+    val tapToViewText = stringResource(R.string.lyric_cover_tap_to_view)
+    val pureMusicPreviewText = stringResource(R.string.lyric_pure_music_preview)
+    val loadingText = stringResource(R.string.lyric_loading)
+    val coverEmptyText = stringResource(R.string.lyric_cover_empty)
+    val coverErrorText = stringResource(R.string.lyric_cover_error)
+    val previewState by remember(track.id, lyricsState, enableWordKaraoke, tapToViewText) {
         derivedStateOf {
             val effectiveMs = syncedPosState.value
             when (lyricsState) {
                 is LyricsLoadState.Ready -> {
                     val parsed = lyricsState.lyrics
                     when {
-                        parsed.trackId != track.id -> CoverLyricPreviewState("idle", "轻点查看歌词")
-                        parsed.isPureMusic -> CoverLyricPreviewState("pure", "♪ 纯音乐，请尽情欣赏")
+                        parsed.trackId != track.id -> CoverLyricPreviewState("idle", tapToViewText)
+                        parsed.isPureMusic -> CoverLyricPreviewState("pure", pureMusicPreviewText)
                         !parsed.isSynced -> {
-                            val first = parsed.lines.firstOrNull()?.text ?: "轻点查看歌词"
+                            val first = parsed.lines.firstOrNull()?.text ?: tapToViewText
                             CoverLyricPreviewState("plain_$first", first)
                         }
-                        parsed.lines.isEmpty() -> CoverLyricPreviewState("empty_lines", "轻点查看歌词")
+                        parsed.lines.isEmpty() -> CoverLyricPreviewState("empty_lines", tapToViewText)
                         else -> {
                             val idx = findActiveLineIndex(parsed.lines, effectiveMs)
                             if (idx >= 0) {
@@ -394,15 +403,15 @@ fun CoverSingleLineLyricPreview(
                                     activeLine = line.takeIf { enableWordKaraoke && it.words.isNotEmpty() }
                                 )
                             } else {
-                                CoverLyricPreviewState("intro_${track.id}", "♪ ${track.title} · ${track.artist}")
+                                CoverLyricPreviewState("intro_${track.id}", "♪ ${track.title} · $trackArtistLabel")
                             }
                         }
                     }
                 }
-                is LyricsLoadState.Loading -> CoverLyricPreviewState("loading", "正在加载歌词…")
-                is LyricsLoadState.Empty -> CoverLyricPreviewState("empty", "暂无歌词 · 点击搜索匹配")
-                is LyricsLoadState.Error -> CoverLyricPreviewState("error", "歌词加载失败 · 点击查看")
-                LyricsLoadState.Idle -> CoverLyricPreviewState("idle", "轻点查看歌词")
+                is LyricsLoadState.Loading -> CoverLyricPreviewState("loading", loadingText)
+                is LyricsLoadState.Empty -> CoverLyricPreviewState("empty", coverEmptyText)
+                is LyricsLoadState.Error -> CoverLyricPreviewState("error", coverErrorText)
+                LyricsLoadState.Idle -> CoverLyricPreviewState("idle", tapToViewText)
             }
         }
     }
@@ -604,6 +613,7 @@ fun NowPlayingLyricsStage(
     }
     val accentColor = if (isAmbient) Color(0xFF8CD6FF) else MiuixTheme.colorScheme.primary
 
+    val copiedLineText = stringResource(R.string.lyric_copied_line)
     var toastMessage by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(toastMessage) {
         if (toastMessage != null) {
@@ -636,7 +646,7 @@ fun NowPlayingLyricsStage(
 
                 is LyricsLoadState.Error -> {
                     LyricsEmptyOrErrorView(
-                        title = "歌词加载失败",
+                        title = stringResource(R.string.lyric_stage_error_title),
                         subtitle = lyricsState.message,
                         primaryTextColor = primaryTextColor,
                         secondaryTextColor = secondaryTextColor,
@@ -650,8 +660,8 @@ fun NowPlayingLyricsStage(
 
                 is LyricsLoadState.Empty -> {
                     LyricsEmptyOrErrorView(
-                        title = "暂未找到歌词",
-                        subtitle = "支持手动搜索网易云曲库并一键绑定歌词",
+                        title = stringResource(R.string.lyric_stage_empty_title),
+                        subtitle = stringResource(R.string.lyric_stage_empty_subtitle),
                         primaryTextColor = primaryTextColor,
                         secondaryTextColor = secondaryTextColor,
                         pillBgColor = pillBgColor,
@@ -676,8 +686,8 @@ fun NowPlayingLyricsStage(
 
                         parsed.lines.isEmpty() -> {
                             LyricsEmptyOrErrorView(
-                                title = "暂无歌词内容",
-                                subtitle = "可手动搜索匹配其他版本歌词",
+                                title = stringResource(R.string.lyric_stage_no_content_title),
+                                subtitle = stringResource(R.string.lyric_stage_no_content_subtitle),
                                 primaryTextColor = primaryTextColor,
                                 secondaryTextColor = secondaryTextColor,
                                 pillBgColor = pillBgColor,
@@ -712,7 +722,7 @@ fun NowPlayingLyricsStage(
                                     }
                                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                     cm?.setPrimaryClip(ClipData.newPlainText("busic_lyric_line", copyText))
-                                    toastMessage = "已复制该句歌词"
+                                    toastMessage = copiedLineText
                                 }
                             )
                         }
@@ -751,7 +761,7 @@ fun NowPlayingLyricsStage(
         val readyLyrics = (lyricsState as? LyricsLoadState.Ready)?.lyrics
         val hasSecondary = readyLyrics != null && (readyLyrics.hasTranslation || readyLyrics.hasRomaji)
         LyricsUtilityToolbar(
-            sourceLabel = readyLyrics?.displaySourceBadge,
+            sourceLabel = readyLyrics?.localizedSourceBadge(),
             hasSecondary = hasSecondary,
             secondaryMode = settings.secondaryMode,
             stemConfig = stemConfig,
@@ -934,7 +944,7 @@ private fun SyncedOrPlainLyricsList(
                         .padding(horizontal = 12.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = "无时间轴歌词 · 支持自由滑动阅读",
+                        text = stringResource(R.string.lyric_unsynced_banner),
                         style = MiuixTheme.textStyles.footnote1,
                         color = secondaryTextColor
                     )
@@ -1509,7 +1519,7 @@ private fun LyricSeekGuideBar(
         ) {
             Icon(
                 imageVector = BusicIcons.Play,
-                contentDescription = "跳转到此处播放",
+                contentDescription = stringResource(R.string.lyric_seek_here),
                 tint = textColor,
                 modifier = Modifier.size(14.dp)
             )
@@ -1555,13 +1565,13 @@ private fun LyricsUtilityToolbar(
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Text(
-                        text = secondaryMode.shortLabel,
+                        text = stringResource(secondaryMode.shortLabelRes),
                         style = MiuixTheme.textStyles.footnote1,
                         fontWeight = FontWeight.Bold,
                         color = if (secondaryMode == LyricSecondaryMode.NONE) secondaryTextColor else primaryTextColor
                     )
                     Text(
-                        text = secondaryMode.label,
+                        text = stringResource(secondaryMode.labelRes),
                         style = MiuixTheme.textStyles.footnote1,
                         color = secondaryTextColor
                     )
@@ -1582,12 +1592,12 @@ private fun LyricsUtilityToolbar(
             ) {
                 Icon(
                     imageVector = BusicIcons.StemMix,
-                    contentDescription = "实时分轨",
+                    contentDescription = stringResource(R.string.stem_realtime_desc),
                     tint = if (stemConfig.enabled) accentColor else primaryTextColor,
                     modifier = Modifier.size(13.dp)
                 )
                 Text(
-                    text = stemConfig.badgeLabel,
+                    text = stemConfig.localizedBadgeLabel(),
                     style = MiuixTheme.textStyles.footnote1,
                     fontWeight = if (stemConfig.enabled) FontWeight.Bold else FontWeight.Medium,
                     color = if (stemConfig.enabled) accentColor else primaryTextColor
@@ -1645,7 +1655,7 @@ private fun LyricsUtilityToolbar(
             ) {
                 Icon(
                     imageVector = BusicIcons.Tune,
-                    contentDescription = "歌词设置",
+                    contentDescription = stringResource(R.string.lyric_settings_title),
                     tint = primaryTextColor,
                     modifier = Modifier.size(16.dp)
                 )
@@ -1701,7 +1711,7 @@ private fun LyricsLoadingSkeleton(
         )
         Spacer(modifier = Modifier.height(18.dp))
         Text(
-            text = "正在加载歌词…",
+            text = stringResource(R.string.lyric_loading),
             style = MiuixTheme.textStyles.footnote1,
             color = captionColor
         )
@@ -1738,7 +1748,7 @@ private fun LyricsPureMusicView(
         }
         Spacer(modifier = Modifier.height(16.dp))
         Text(
-            text = "纯音乐，请尽情欣赏",
+            text = stringResource(R.string.lyric_pure_music_title),
             style = MiuixTheme.textStyles.title3,
             fontWeight = FontWeight.Bold,
             color = primaryTextColor,
@@ -1814,7 +1824,7 @@ private fun LyricsEmptyOrErrorView(
                     .padding(horizontal = 18.dp, vertical = 9.dp)
             ) {
                 Text(
-                    text = "搜索匹配歌词",
+                    text = stringResource(R.string.lyric_action_match),
                     style = MiuixTheme.textStyles.body2,
                     fontWeight = FontWeight.SemiBold,
                     color = primaryBtnFg
@@ -1828,7 +1838,7 @@ private fun LyricsEmptyOrErrorView(
                     .padding(horizontal = 16.dp, vertical = 9.dp)
             ) {
                 Text(
-                    text = "重试",
+                    text = stringResource(R.string.common_retry),
                     style = MiuixTheme.textStyles.body2,
                     fontWeight = FontWeight.Medium,
                     color = primaryTextColor

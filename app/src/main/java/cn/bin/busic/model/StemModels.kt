@@ -1,14 +1,24 @@
 package cn.bin.busic.model
 
+import androidx.annotation.StringRes
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.ui.res.stringResource
+import cn.bin.busic.R
+import cn.bin.busic.i18n.AppStrings
 import kotlin.math.abs
 
-enum class StemPreset(val label: String, val shortLabel: String) {
-    ORIGINAL("原唱", "原唱"),
-    ACCOMPANIMENT("纯伴奏", "伴奏"),
-    VOCALS_ONLY("纯人声", "人声"),
-    KARAOKE_GUIDE("跟唱微留", "跟唱"),
-    CUSTOM("自定义", "分轨")
+enum class StemPreset(
+    val label: String,
+    val shortLabel: String,
+    @StringRes val labelRes: Int,
+    @StringRes val shortLabelRes: Int
+) {
+    ORIGINAL("原唱", "原唱", R.string.stem_preset_original, R.string.stem_preset_original),
+    ACCOMPANIMENT("纯伴奏", "伴奏", R.string.stem_preset_accompaniment, R.string.stem_accompaniment),
+    VOCALS_ONLY("纯人声", "人声", R.string.stem_preset_vocals_only, R.string.stem_vocals),
+    KARAOKE_GUIDE("跟唱微留", "跟唱", R.string.stem_preset_karaoke_guide, R.string.stem_preset_karaoke_guide),
+    CUSTOM("自定义", "分轨", R.string.stem_preset_custom, R.string.stem_short)
 }
 
 @Immutable
@@ -50,6 +60,19 @@ data class StemSeparationConfig(
                 else -> "原声"
             }
         }
+
+    @Composable
+    fun localizedBadgeLabel(): String {
+        if (!enabled) return stringResource(R.string.stem_short)
+        val b = balance
+        return when {
+            b <= -0.95f -> stringResource(R.string.stem_pure_vocals)
+            b < -0.04f -> stringResource(R.string.stem_vocals)
+            b >= 0.95f -> stringResource(R.string.stem_pure_accompaniment)
+            b > 0.04f -> stringResource(R.string.stem_accompaniment)
+            else -> stringResource(R.string.stem_original)
+        }
+    }
 
     fun mixSample(vocal: Float, accompaniment: Float): Float {
         return (vocal * vocalGain + accompaniment * accompanimentGain).coerceIn(-1f, 1f)
@@ -111,5 +134,5 @@ data class StemEngineStatus(
     val isStereoSource: Boolean = true,
     val sampleRateHz: Int = 44_100,
     val latencyMs: Int = 46,
-    val engineLabel: String = "频域实时 DSP · 零模型"
+    val engineLabel: String = AppStrings.get(R.string.stem_engine_label, "Real-time Spectral DSP")
 )

@@ -1,5 +1,7 @@
 package cn.bin.busic.data
 
+import cn.bin.busic.R
+import cn.bin.busic.i18n.AppStrings
 import cn.bin.busic.model.AudioTrack
 import cn.bin.busic.model.OnlineSourceConfig
 import cn.bin.busic.model.OnlineSourceKind
@@ -25,10 +27,14 @@ class OnlineSourceFetcher {
     suspend fun fetchSource(source: OnlineSourceConfig): OnlineFetchResult = withContext(Dispatchers.IO) {
         val normalizedUrl = source.url.trim()
         if (!normalizedUrl.startsWith("http://") && !normalizedUrl.startsWith("https://")) {
+            val invalidMsg = AppStrings.get(
+                R.string.error_online_invalid_url,
+                "Please enter a URL starting with http:// or https://"
+            )
             return@withContext OnlineFetchResult(
-                source = source.copy(lastError = "请输入以 http:// 或 https:// 开头的地址"),
+                source = source.copy(lastError = invalidMsg),
                 tracks = emptyList(),
-                errorMessage = "请输入以 http:// 或 https:// 开头的地址"
+                errorMessage = invalidMsg
             )
         }
 
@@ -81,7 +87,7 @@ class OnlineSourceFetcher {
                 }
 
                 if (tracks.isEmpty()) {
-                    error("未解析到可播放的音频地址")
+                    error(AppStrings.get(R.string.error_online_no_audio, "No playable audio URLs found"))
                 }
 
                 OnlineFetchResult(
@@ -96,7 +102,10 @@ class OnlineSourceFetcher {
                 connection.disconnect()
             }
         }.getOrElse { throwable ->
-            val msg = throwable.message?.take(80) ?: "网络连接失败"
+            val msg = throwable.message?.take(80) ?: AppStrings.get(
+                R.string.error_network_connect_failed,
+                "Network connection failed"
+            )
             OnlineFetchResult(
                 source = source.copy(lastError = msg),
                 tracks = emptyList(),
@@ -224,11 +233,11 @@ class OnlineSourceFetcher {
         return AudioTrack(
             id = "online_${stableHash("${source.id}|$url")}",
             title = source.name.ifBlank { extractFilename(url) },
-            artist = "在线曲库",
-            album = source.name.ifBlank { "在线单曲" },
+            artist = AppStrings.get(R.string.online_default_artist, "Online Library"),
+            album = source.name.ifBlank { AppStrings.get(R.string.online_default_album, "Online Single") },
             uri = url,
             durationMs = 0L,
-            folderName = "在线直链",
+            folderName = AppStrings.get(R.string.online_default_folder, "Direct Link"),
             folderPath = url,
             formatBadge = format.first,
             isLossless = format.second,
@@ -256,7 +265,7 @@ class OnlineSourceFetcher {
             clean.endsWith(".opus") -> "OPUS" to false
             clean.endsWith(".ogg") -> "OGG" to false
             clean.endsWith(".mp3") -> "MP3" to false
-            else -> "在线" to false
+            else -> AppStrings.get(R.string.common_online, "Online") to false
         }
     }
 
@@ -269,7 +278,9 @@ class OnlineSourceFetcher {
     private fun extractFilename(url: String): String {
         val raw = url.substringBefore('?').substringBefore('#').substringAfterLast('/')
         val decoded = runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
-        return decoded.substringBeforeLast('.').ifBlank { "在线音频" }
+        return decoded.substringBeforeLast('.').ifBlank {
+            AppStrings.get(R.string.online_default_track_title, "Online Audio")
+        }
     }
 
     private fun stableHash(input: String): String {

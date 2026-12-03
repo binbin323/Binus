@@ -33,9 +33,11 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cn.bin.busic.R
 import cn.bin.busic.model.StemSeparationConfig
 import cn.bin.busic.ui.motion.bouncyClickable
 import top.yukonga.miuix.kmp.basic.Card
@@ -70,11 +72,12 @@ fun StemMixerBottomSheet(
     onSetEnabled: (Boolean) -> Unit,
     onBalanceChange: (Float) -> Unit
 ) {
+    val stemTitle = stringResource(R.string.stem_title)
     GlassBottomSheet(
         show = show,
         backdrop = backdrop,
         progressiveBlur = false,
-        title = "人声分轨",
+        title = stemTitle,
         onDismissRequest = onDismiss
     ) { sheetPadding ->
         Column(
@@ -89,7 +92,7 @@ fun StemMixerBottomSheet(
                 SwitchPreference(
                     checked = config.enabled,
                     onCheckedChange = onSetEnabled,
-                    title = "人声分轨"
+                    title = stemTitle
                 )
             }
 
@@ -108,7 +111,7 @@ fun StemMixerBottomSheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "人声",
+                        text = stringResource(R.string.stem_vocals),
                         style = MiuixTheme.textStyles.body2,
                         fontWeight = if (isVocalSide) FontWeight.Bold else FontWeight.Medium,
                         color = if (isVocalSide) {
@@ -123,11 +126,11 @@ fun StemMixerBottomSheet(
                     )
 
                     val centerLabel = when {
-                        !config.enabled || abs(balance) < 0.04f -> "原声"
-                        balance <= -0.96f -> "纯人声"
-                        balance < 0f -> "人声 ${(-balance * 100f).roundToInt()}%"
-                        balance >= 0.96f -> "纯伴奏"
-                        else -> "伴奏 ${(balance * 100f).roundToInt()}%"
+                        !config.enabled || abs(balance) < 0.04f -> stringResource(R.string.stem_original)
+                        balance <= -0.96f -> stringResource(R.string.stem_pure_vocals)
+                        balance < 0f -> stringResource(R.string.stem_vocals_percent, (-balance * 100f).roundToInt())
+                        balance >= 0.96f -> stringResource(R.string.stem_pure_accompaniment)
+                        else -> stringResource(R.string.stem_accompaniment_percent, (balance * 100f).roundToInt())
                     }
                     Text(
                         text = centerLabel,
@@ -145,7 +148,7 @@ fun StemMixerBottomSheet(
                     )
 
                     Text(
-                        text = "伴奏",
+                        text = stringResource(R.string.stem_accompaniment),
                         style = MiuixTheme.textStyles.body2,
                         fontWeight = if (isAccSide) FontWeight.Bold else FontWeight.Medium,
                         color = if (isAccSide) {

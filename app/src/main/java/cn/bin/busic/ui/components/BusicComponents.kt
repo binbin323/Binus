@@ -66,6 +66,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -75,7 +76,11 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import cn.bin.busic.R
 import cn.bin.busic.data.AlbumArtCache
+import cn.bin.busic.i18n.formatTrackCountLabel
+import cn.bin.busic.i18n.localizedAlbum
+import cn.bin.busic.i18n.localizedArtist
 import cn.bin.busic.model.AlbumGroup
 import cn.bin.busic.model.ArtworkPalette
 import cn.bin.busic.model.AudioTrack
@@ -370,7 +375,7 @@ fun TrackListRow(
                         .padding(horizontal = 5.dp, vertical = 1.dp)
                 ) {
                     Text(
-                        text = track.formatBadge,
+                        text = track.localizedFormatBadge(),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = badgeFg
@@ -378,7 +383,7 @@ fun TrackListRow(
                 }
 
                 Text(
-                    text = track.subtitleText,
+                    text = track.localizedSubtitleText(),
                     style = MiuixTheme.textStyles.footnote1,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     maxLines = 1,
@@ -409,7 +414,7 @@ fun TrackListRow(
         ) {
             Icon(
                 imageVector = BusicIcons.More,
-                contentDescription = "更多操作",
+                contentDescription = stringResource(R.string.common_more_actions),
                 tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 modifier = Modifier.size(18.dp)
             )
@@ -584,7 +589,7 @@ fun AlbumShelfTile(
         )
         Spacer(modifier = Modifier.height(9.dp))
         Text(
-            text = album.title,
+            text = localizedAlbum(album.title),
             style = MiuixTheme.textStyles.body2,
             fontWeight = FontWeight.SemiBold,
             color = MiuixTheme.colorScheme.onSurface,
@@ -593,7 +598,11 @@ fun AlbumShelfTile(
         )
         Spacer(modifier = Modifier.height(2.dp))
         Text(
-            text = "${album.tracks.size} 首 · ${album.artist}",
+            text = stringResource(
+                R.string.album_meta_tracks_artist,
+                formatTrackCountLabel(album.tracks.size),
+                localizedArtist(album.artist)
+            ),
             style = MiuixTheme.textStyles.footnote1,
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             maxLines = 1,
@@ -650,7 +659,7 @@ fun MediaShelfTile(
 
 @Composable
 fun BusicCircularLoadingCard(
-    message: String? = "正在加载…",
+    message: String? = stringResource(R.string.common_loading),
     modifier: Modifier = Modifier
 ) {
     Card(
@@ -991,7 +1000,9 @@ fun SharedPlayerPlayButton(
             ) { playingNow ->
                 Icon(
                     imageVector = if (playingNow) BusicIcons.Pause else BusicIcons.Play,
-                    contentDescription = if (playingNow) "暂停" else "播放",
+                    contentDescription = stringResource(
+                        if (playingNow) R.string.player_pause else R.string.player_play
+                    ),
                     tint = contentColor,
                     modifier = Modifier.size(iconSize)
                 )
@@ -1289,8 +1300,9 @@ fun BusicSplitBottomDock(
                     // Shared Track Title & Artist
                     SharedPlayerTrackMeta(
                         trackId = currentTrack?.id,
-                        title = currentTrack?.title ?: "暂未播放",
-                        subtitle = currentTrack?.artist ?: "轻触播放",
+                        title = currentTrack?.title ?: stringResource(R.string.player_not_playing),
+                        subtitle = currentTrack?.let { localizedArtist(it.artist) }
+                            ?: stringResource(R.string.player_tap_to_play),
                         titleStyle = TextStyle(
                             fontSize = 13.sp,
                             lineHeight = 16.sp,
@@ -1365,9 +1377,10 @@ private fun DockNavTabItem(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
+        val tabLabel = stringResource(tab.labelRes)
         Icon(
             imageVector = icon,
-            contentDescription = tab.label,
+            contentDescription = tabLabel,
             tint = contentTint,
             modifier = Modifier
                 .size(19.dp)
@@ -1378,7 +1391,7 @@ private fun DockNavTabItem(
         )
         Spacer(modifier = Modifier.height(1.dp))
         Text(
-            text = tab.label,
+            text = tabLabel,
             color = contentTint,
             fontSize = 10.sp,
             lineHeight = 11.sp,

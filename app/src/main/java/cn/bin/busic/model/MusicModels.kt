@@ -1,20 +1,31 @@
 package cn.bin.busic.model
 
+import androidx.annotation.StringRes
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import cn.bin.busic.R
+import cn.bin.busic.i18n.AppStrings
+import cn.bin.busic.i18n.localizedAlbum
+import cn.bin.busic.i18n.localizedArtist
 import kotlin.math.abs
 
-enum class TrackSource(val shortLabel: String) {
-    LOCAL("本地"),
-    ONLINE("在线"),
-    NETEASE("网易云")
+enum class TrackSource(val shortLabel: String, @StringRes val shortLabelRes: Int) {
+    LOCAL("本地", R.string.common_local),
+    ONLINE("在线", R.string.common_online),
+    NETEASE("网易云", R.string.common_netease)
 }
 
-enum class NeteaseQuality(val label: String, val apiLevel: String) {
-    STANDARD("标准 (128k)", "standard"),
-    EXHIGH("极高 (320k)", "exhigh"),
-    LOSSLESS("无损 SQ", "lossless"),
-    HIRES("Hi-Res", "hires")
+enum class NeteaseQuality(
+    val label: String,
+    val apiLevel: String,
+    @StringRes val labelRes: Int
+) {
+    STANDARD("标准 (128k)", "standard", R.string.quality_standard),
+    EXHIGH("极高 (320k)", "exhigh", R.string.quality_exhigh),
+    LOSSLESS("无损 SQ", "lossless", R.string.quality_lossless),
+    HIRES("Hi-Res", "hires", R.string.quality_hires)
 }
 
 @Immutable
@@ -43,54 +54,66 @@ data class NeteaseAlbumMeta(
     val artist: String,
     val coverUrl: String? = null,
     val trackCount: Int = 0,
-    val badge: String = "网易云"
-)
-
-enum class OnlineSourceKind(val label: String) {
-    DIRECT_AUDIO("直链音频"),
-    PLAYLIST_M3U("M3U 歌单"),
-    JSON_FEED("JSON 曲单")
+    val badge: String = ""
+) {
+    @Composable
+    fun localizedBadge(): String = when (badge) {
+        "", "网易云", "NetEase" -> stringResource(R.string.common_netease)
+        "收藏专辑", "Saved" -> stringResource(R.string.netease_album_badge_saved)
+        "新碟", "New" -> stringResource(R.string.netease_album_badge_new)
+        else -> badge
+    }
 }
 
-enum class PlayMode(val label: String) {
-    ORDER("列表循环"),
-    SHUFFLE("随机播放"),
-    SINGLE("单曲循环")
+enum class OnlineSourceKind(val label: String, @StringRes val labelRes: Int) {
+    DIRECT_AUDIO("直链音频", R.string.online_kind_direct),
+    PLAYLIST_M3U("M3U 歌单", R.string.online_kind_m3u),
+    JSON_FEED("JSON 曲单", R.string.online_kind_json)
 }
 
-enum class HomeFilterTab(val label: String) {
-    ALL("全部"),
-    LOCAL("本地无损"),
-    ONLINE("在线曲库"),
-    HI_RES("Hi-Res")
+enum class PlayMode(val label: String, @StringRes val labelRes: Int) {
+    ORDER("列表循环", R.string.play_mode_order),
+    SHUFFLE("随机播放", R.string.play_mode_shuffle),
+    SINGLE("单曲循环", R.string.play_mode_single)
 }
 
-enum class LibrarySubTab(val label: String) {
-    SONGS("歌曲"),
-    ALBUMS("专辑"),
-    FOLDERS("文件夹"),
-    NETEASE("网易云")
+enum class HomeFilterTab(val label: String, @StringRes val labelRes: Int) {
+    ALL("全部", R.string.home_filter_all),
+    LOCAL("本地无损", R.string.home_filter_local),
+    ONLINE("在线曲库", R.string.home_filter_online),
+    HI_RES("Hi-Res", R.string.home_filter_hires)
 }
 
-enum class TrackSortOrder(val label: String) {
-    DEFAULT("默认"),
-    TITLE("按标题"),
-    ARTIST("按歌手"),
-    DURATION("按时长")
+enum class LibrarySubTab(val label: String, @StringRes val labelRes: Int) {
+    SONGS("歌曲", R.string.library_tab_songs),
+    ALBUMS("专辑", R.string.library_tab_albums),
+    FOLDERS("文件夹", R.string.library_tab_folders),
+    NETEASE("网易云", R.string.library_tab_netease)
 }
 
-enum class BusicBottomTab(val label: String) {
-    HOME("首页"),
-    MINE("我的")
+enum class TrackSortOrder(val label: String, @StringRes val labelRes: Int) {
+    DEFAULT("默认", R.string.sort_default),
+    TITLE("按标题", R.string.sort_title),
+    ARTIST("按歌手", R.string.sort_artist),
+    DURATION("按时长", R.string.sort_duration)
 }
 
-enum class SleepTimerOption(val label: String, val minutes: Int?) {
-    OFF("关闭", null),
-    MIN_15("15 分钟", 15),
-    MIN_30("30 分钟", 30),
-    MIN_45("45 分钟", 45),
-    MIN_60("60 分钟", 60),
-    AFTER_TRACK("播完当前曲目", -1)
+enum class BusicBottomTab(val label: String, @StringRes val labelRes: Int) {
+    HOME("首页", R.string.tab_home),
+    MINE("我的", R.string.tab_mine)
+}
+
+enum class SleepTimerOption(
+    val label: String,
+    val minutes: Int?,
+    @StringRes val labelRes: Int
+) {
+    OFF("关闭", null, R.string.sleep_timer_off),
+    MIN_15("15 分钟", 15, R.string.sleep_timer_15m),
+    MIN_30("30 分钟", 30, R.string.sleep_timer_30m),
+    MIN_45("45 分钟", 45, R.string.sleep_timer_45m),
+    MIN_60("60 分钟", 60, R.string.sleep_timer_60m),
+    AFTER_TRACK("播完当前曲目", -1, R.string.sleep_timer_after_track)
 }
 
 @Immutable
@@ -112,7 +135,7 @@ data class AudioTrack(
     val durationMs: Long = 0L,
     val folderName: String = "",
     val folderPath: String = "",
-    val formatBadge: String = "音频",
+    val formatBadge: String = "Audio",
     val isLossless: Boolean = false,
     val isHiRes: Boolean = false,
     val source: TrackSource = TrackSource.LOCAL,
@@ -120,6 +143,16 @@ data class AudioTrack(
     val neteaseSongId: Long? = null,
     val dateAddedSec: Long = 0L
 ) {
+    @Composable
+    fun localizedFormatBadge(): String = when (formatBadge) {
+        "音频", "Audio", "" -> stringResource(R.string.common_audio)
+        "在线", "Online" -> stringResource(R.string.common_online)
+        else -> formatBadge
+    }
+
+    @Composable
+    fun localizedSubtitleText(): String = "${localizedArtist(artist)} · ${localizedAlbum(album)}"
+
     val durationText: String by lazy(LazyThreadSafetyMode.NONE) {
         formatDurationMs(durationMs)
     }
@@ -191,7 +224,7 @@ data class SleepTimerState(
 
     val badgeText: String
         get() = when {
-            stopAfterCurrentTrack -> "本首"
+            stopAfterCurrentTrack -> AppStrings.get(R.string.sleep_timer_badge_current, "End")
             remainingSeconds > 0 -> {
                 val mins = remainingSeconds / 60
                 val secs = remainingSeconds % 60
@@ -199,6 +232,17 @@ data class SleepTimerState(
             }
             else -> ""
         }
+
+    @Composable
+    fun localizedBadgeText(): String = when {
+        stopAfterCurrentTrack -> stringResource(R.string.sleep_timer_badge_current)
+        remainingSeconds > 0 -> {
+            val mins = remainingSeconds / 60
+            val secs = remainingSeconds % 60
+            "%02d:%02d".format(mins, secs)
+        }
+        else -> ""
+    }
 }
 
 fun formatDurationMs(durationMs: Long): String {

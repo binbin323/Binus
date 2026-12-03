@@ -5,6 +5,7 @@ import android.net.Uri
 import android.util.LruCache
 import cn.bin.busic.data.netease.NeteaseClient
 import cn.bin.busic.executeWithRetry
+import cn.bin.busic.i18n.isUnknownArtistName
 import cn.bin.busic.model.AudioTrack
 import cn.bin.busic.model.LyricLine
 import cn.bin.busic.model.LyricSourceType
@@ -321,7 +322,7 @@ class LyricsRepository(context: Context) {
         val cleanTitle = cleanQuerySegment(track.title)
         if (cleanTitle.isBlank()) return null
         val cleanArtist = cleanQuerySegment(track.artist)
-            .takeIf { it.isNotBlank() && it != "未知歌手" }
+            .takeIf { it.isNotBlank() && !isUnknownArtistName(it) }
             .orEmpty()
         val query = if (cleanArtist.isNotEmpty()) "$cleanTitle $cleanArtist" else cleanTitle
 

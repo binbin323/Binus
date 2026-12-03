@@ -76,6 +76,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.annotation.StringRes
+import androidx.compose.ui.res.stringResource
+import cn.bin.busic.R
 import cn.bin.busic.BusicUiState
 import cn.bin.busic.model.LyricAlignment
 import cn.bin.busic.model.LyricBackgroundStyle
@@ -303,7 +306,7 @@ private fun OnboardingTopBar(
                 IconButton(onClick = onBack) {
                     Icon(
                         imageVector = BusicIcons.Back,
-                        contentDescription = "上一步",
+                        contentDescription = stringResource(R.string.onboarding_prev_step),
                         tint = MiuixTheme.colorScheme.onBackground
                     )
                 }
@@ -400,7 +403,7 @@ private fun OnboardingBrandWelcomePage(
             Spacer(modifier = Modifier.height(18.dp))
 
             Text(
-                text = "欢迎使用 Busic",
+                text = stringResource(R.string.onboarding_welcome_title),
                 style = MiuixTheme.textStyles.title1,
                 fontWeight = FontWeight.Bold,
                 color = MiuixTheme.colorScheme.onBackground,
@@ -414,7 +417,7 @@ private fun OnboardingBrandWelcomePage(
             Spacer(modifier = Modifier.height(10.dp))
 
             Text(
-                text = "纯粹听歌，静享每一刻",
+                text = stringResource(R.string.onboarding_welcome_subtitle),
                 style = MiuixTheme.textStyles.body1,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 textAlign = TextAlign.Center,
@@ -429,7 +432,7 @@ private fun OnboardingBrandWelcomePage(
 
 // ===== Page 2: Core Experience (No Intro Copy) =====
 private data class CoreFeatureItem(
-    val title: String,
+    @StringRes val titleRes: Int,
     val badge: String,
     val icon: ImageVector,
     val tint: Color
@@ -442,10 +445,10 @@ private fun OnboardingCoreExperiencePage(
 ) {
     val features = remember {
         listOf(
-            CoreFeatureItem("本地无损与云端聚合", "Hi-Res", BusicIcons.Music, QuickLocalAccent),
-            CoreFeatureItem("沉浸逐字歌词", "YRC", BusicIcons.Lyrics, QuickRecentAccent),
-            CoreFeatureItem("实时频域人声分轨", "DSP", BusicIcons.StemMix, QuickFavoritesAccent),
-            CoreFeatureItem("后台无缝续播", "Media3", BusicIcons.Play, QuickCloudAccent)
+            CoreFeatureItem(R.string.onboarding_feature_lossless, "Hi-Res", BusicIcons.Music, QuickLocalAccent),
+            CoreFeatureItem(R.string.onboarding_feature_lyrics, "YRC", BusicIcons.Lyrics, QuickRecentAccent),
+            CoreFeatureItem(R.string.onboarding_feature_stems, "DSP", BusicIcons.StemMix, QuickFavoritesAccent),
+            CoreFeatureItem(R.string.onboarding_feature_background, "Media3", BusicIcons.Play, QuickCloudAccent)
         )
     }
     val headerProgress = remember { Animatable(0f) }
@@ -480,7 +483,7 @@ private fun OnboardingCoreExperiencePage(
             .padding(bottom = 16.dp)
     ) {
         Text(
-            text = "核心体验",
+            text = stringResource(R.string.onboarding_features_title),
             style = MiuixTheme.textStyles.title1,
             fontWeight = FontWeight.Bold,
             color = MiuixTheme.colorScheme.onBackground,
@@ -509,7 +512,7 @@ private fun OnboardingCoreExperiencePage(
                         }
                 ) {
                     BasicComponent(
-                        title = item.title,
+                        title = stringResource(item.titleRes),
                         startAction = {
                             SourceIconBadge(
                                 icon = item.icon,
@@ -602,19 +605,19 @@ private fun OnboardingPermissionsPage(
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text(
-                text = "权限授权",
+                text = stringResource(R.string.onboarding_permissions_title),
                 style = MiuixTheme.textStyles.title1,
                 fontWeight = FontWeight.Bold,
                 color = MiuixTheme.colorScheme.onBackground
             )
             Text(
-                text = "授权存储、音乐音频与附近设备以获得完整本地播放体验",
+                text = stringResource(R.string.onboarding_permissions_subtitle),
                 style = MiuixTheme.textStyles.body2,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary
             )
         }
 
-        SmallTitle(text = "所需权限（已授权 $grantedCount / 3）")
+        SmallTitle(text = stringResource(R.string.onboarding_permissions_section, grantedCount))
 
         Card(
             modifier = Modifier
@@ -631,20 +634,20 @@ private fun OnboardingPermissionsPage(
         ) {
             // 1. Storage Permission (All Files Access)
             val storageSummary = when {
-                state.isScanningLocal -> "正在扫描本地音频文件…"
+                state.isScanningLocal -> stringResource(R.string.onboarding_perm_storage_scanning)
                 state.hasAudioPermission && state.localTracks.isNotEmpty() ->
-                    "已扫描 ${state.localTracks.size} 首本地音频"
-                state.hasAudioPermission -> "已授予全盘文件访问权限"
-                else -> "扫描本地无损音频目录与内嵌歌词"
+                    stringResource(R.string.onboarding_perm_storage_scanned, state.localTracks.size)
+                state.hasAudioPermission -> stringResource(R.string.onboarding_perm_storage_granted)
+                else -> stringResource(R.string.onboarding_perm_storage_desc)
             }
             PermissionRowItem(
                 progress = rowProgresses[0].value,
-                title = "存储权限",
+                title = stringResource(R.string.onboarding_perm_storage_title),
                 summary = storageSummary,
                 icon = BusicIcons.FolderFill,
                 tint = QuickLocalAccent,
                 granted = state.hasAudioPermission,
-                busyLabel = if (state.isScanningLocal) "扫描中…" else null,
+                busyLabel = if (state.isScanningLocal) stringResource(R.string.home_local_scanning) else null,
                 onClick = {
                     if (state.hasAudioPermission) onRescanLocal() else onRequestStoragePermission()
                 }
@@ -658,11 +661,11 @@ private fun OnboardingPermissionsPage(
             // 2. Music & Audio Permission (READ_MEDIA_AUDIO)
             PermissionRowItem(
                 progress = rowProgresses[1].value,
-                title = "音乐和音频",
+                title = stringResource(R.string.onboarding_perm_audio_title),
                 summary = if (state.hasMediaAudioPermission) {
-                    "已允许读取媒体库音频与封面"
+                    stringResource(R.string.onboarding_perm_audio_granted)
                 } else {
-                    "读取媒体库音频与专辑封面"
+                    stringResource(R.string.onboarding_perm_audio_desc)
                 },
                 icon = BusicIcons.Music,
                 tint = QuickRecentAccent,
@@ -679,11 +682,11 @@ private fun OnboardingPermissionsPage(
             // 3. Nearby Devices Permission (BLUETOOTH_CONNECT)
             PermissionRowItem(
                 progress = rowProgresses[2].value,
-                title = "附近设备",
+                title = stringResource(R.string.onboarding_perm_bt_title),
                 summary = if (state.hasNearbyDevicesPermission) {
-                    "已允许识别蓝牙耳机与音箱"
+                    stringResource(R.string.onboarding_perm_bt_granted)
                 } else {
-                    "识别蓝牙耳机与音箱连接状态"
+                    stringResource(R.string.onboarding_perm_bt_desc)
                 },
                 icon = BusicIcons.Bluetooth,
                 tint = QuickCloudAccent,
@@ -721,7 +724,7 @@ private fun PermissionRowItem(
                 SourceIconBadge(icon = icon, tint = tint)
             },
             endActions = {
-                val statusLabel = busyLabel ?: if (granted) "已授权" else "去授权"
+                val statusLabel = busyLabel ?: if (granted) stringResource(R.string.common_granted) else stringResource(R.string.common_go_grant)
                 val statusColor by animateColorAsState(
                     targetValue = if (granted && busyLabel == null) {
                         QuickLocalAccent
@@ -783,10 +786,10 @@ private fun OnboardingPlayerCustomizePage(
         }
     }
 
-    val bgTabs = remember { listOf("封面流光", "Miuix 纯净") }
-    val alignTabs = remember { listOf("左对齐", "居中") }
-    val fontTabs = remember { listOf("紧凑", "标准", "大号") }
-    val bottomTabs = remember { listOf("完整播控", "极简紧凑") }
+    val bgTabs = listOf(LyricBackgroundStyle.AMBIENT, LyricBackgroundStyle.SURFACE).map { stringResource(it.labelRes) }
+    val alignTabs = listOf(LyricAlignment.LEFT, LyricAlignment.CENTER).map { stringResource(it.labelRes) }
+    val fontTabs = LyricFontSize.entries.map { stringResource(it.labelRes) }
+    val bottomTabs = listOf(LyricBottomControlStyle.FULL, LyricBottomControlStyle.COMPACT).map { stringResource(it.labelRes) }
 
     val selectedBgIdx = if (lyricsSettings.backgroundStyle == LyricBackgroundStyle.SURFACE) 1 else 0
     val selectedAlignIdx = if (lyricsSettings.alignment == LyricAlignment.CENTER) 1 else 0
@@ -797,7 +800,7 @@ private fun OnboardingPlayerCustomizePage(
         modifier = Modifier.fillMaxSize()
     ) {
         Text(
-            text = "播放页自定义",
+            text = stringResource(R.string.onboarding_customize_title),
             style = MiuixTheme.textStyles.title1,
             fontWeight = FontWeight.Bold,
             color = MiuixTheme.colorScheme.onBackground,
@@ -837,7 +840,7 @@ private fun OnboardingPlayerCustomizePage(
                     translationY = (1f - p) * 24.dp.toPx()
                 }
         ) {
-            SmallTitle(text = "界面与歌词样式")
+            SmallTitle(text = stringResource(R.string.onboarding_customize_section))
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -845,7 +848,7 @@ private fun OnboardingPlayerCustomizePage(
                 colors = CardDefaults.defaultColors(color = cardColor)
             ) {
                 CustomizeSegmentRow(
-                    label = "背景风格",
+                    label = stringResource(R.string.lyric_bg_style_label),
                     tabs = bgTabs,
                     selectedIndex = selectedBgIdx,
                     tabWidthDp = 186,
@@ -859,7 +862,7 @@ private fun OnboardingPlayerCustomizePage(
                     color = MiuixTheme.colorScheme.dividerLine
                 )
                 CustomizeSegmentRow(
-                    label = "歌词对齐",
+                    label = stringResource(R.string.lyric_alignment_label),
                     tabs = alignTabs,
                     selectedIndex = selectedAlignIdx,
                     tabWidthDp = 160,
@@ -874,7 +877,7 @@ private fun OnboardingPlayerCustomizePage(
                     color = MiuixTheme.colorScheme.dividerLine
                 )
                 CustomizeSegmentRow(
-                    label = "歌词字号",
+                    label = stringResource(R.string.lyric_font_size_label),
                     tabs = fontTabs,
                     selectedIndex = selectedFontIdx,
                     tabWidthDp = 186,
@@ -888,7 +891,7 @@ private fun OnboardingPlayerCustomizePage(
                     color = MiuixTheme.colorScheme.dividerLine
                 )
                 CustomizeSegmentRow(
-                    label = "底部播控",
+                    label = stringResource(R.string.lyric_bottom_controls_label),
                     tabs = bottomTabs,
                     selectedIndex = selectedBottomIdx,
                     tabWidthDp = 186,
@@ -908,7 +911,7 @@ private fun OnboardingPlayerCustomizePage(
                         previewLyricsMode = true
                         onUpdateLyricsSettings { it.copy(enableWordKaraoke = enabled) }
                     },
-                    title = "逐字卡拉 OK 高亮"
+                    title = stringResource(R.string.onboarding_word_karaoke)
                 )
                 HorizontalDivider(
                     modifier = Modifier.padding(horizontal = 16.dp),
@@ -920,7 +923,7 @@ private fun OnboardingPlayerCustomizePage(
                         previewLyricsMode = false
                         onUpdateLyricsSettings { it.copy(showCoverPreviewLyric = enabled) }
                     },
-                    title = "封面页单行歌词"
+                    title = stringResource(R.string.onboarding_cover_lyric)
                 )
             }
         }
@@ -1187,14 +1190,14 @@ private fun OnboardingNowPlayingPreview(
                                 )
                                 Column {
                                     Text(
-                                        text = "晴天",
+                                        text = stringResource(R.string.onboarding_sample_title),
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = fgColor,
                                         maxLines = 1
                                     )
                                     Text(
-                                        text = "周杰伦 · 叶惠美",
+                                        text = stringResource(R.string.onboarding_sample_subtitle),
                                         fontSize = 9.5.sp,
                                         color = subFgColor,
                                         maxLines = 1
@@ -1215,7 +1218,7 @@ private fun OnboardingNowPlayingPreview(
                             verticalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
                             Text(
-                                text = "从前从前 有个人爱你很久",
+                                text = stringResource(R.string.onboarding_sample_lyric_prev),
                                 fontSize = 10.sp,
                                 color = fgColor.copy(alpha = 0.34f),
                                 textAlign = textAlign,
@@ -1224,7 +1227,7 @@ private fun OnboardingNowPlayingPreview(
                                 modifier = Modifier.fillMaxWidth()
                             )
                             Text(
-                                text = "但偏偏 风渐渐 把距离吹得好远",
+                                text = stringResource(R.string.onboarding_sample_lyric_curr),
                                 style = if (settings.enableWordKaraoke) {
                                     TextStyle(
                                         brush = karaokeBrush,
@@ -1277,7 +1280,7 @@ private fun OnboardingNowPlayingPreview(
                                     .padding(horizontal = 7.dp, vertical = 2.dp)
                             ) {
                                 Text(
-                                    text = "本地 · FLAC",
+                                    text = stringResource(R.string.onboarding_sample_format_pill),
                                     fontSize = 8.5.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = subFgColor
@@ -1298,7 +1301,7 @@ private fun OnboardingNowPlayingPreview(
                                     modifier = Modifier.size(9.dp)
                                 )
                                 Text(
-                                    text = "分轨",
+                                    text = stringResource(R.string.stem_short),
                                     fontSize = 8.5.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = subFgColor
@@ -1318,7 +1321,7 @@ private fun OnboardingNowPlayingPreview(
                             exit = fadeOut(tween(140)) + shrinkVertically()
                         ) {
                             Text(
-                                text = "但偏偏 风渐渐 把距离吹得好远",
+                                text = stringResource(R.string.onboarding_sample_lyric_curr),
                                 fontSize = 9.5.sp,
                                 color = subFgColor,
                                 maxLines = 1,
@@ -1334,14 +1337,14 @@ private fun OnboardingNowPlayingPreview(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "晴天",
+                                    text = stringResource(R.string.onboarding_sample_title),
                                     fontSize = 12.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = fgColor,
                                     maxLines = 1
                                 )
                                 Text(
-                                    text = "周杰伦 · 叶惠美",
+                                    text = stringResource(R.string.onboarding_sample_subtitle),
                                     fontSize = 9.5.sp,
                                     color = subFgColor,
                                     maxLines = 1
@@ -1516,7 +1519,7 @@ private fun PreviewCoverLyricsPillSwitch(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "封面",
+                    text = stringResource(R.string.player_cover_tab),
                     fontSize = 9.5.sp,
                     fontWeight = if (!isLyricsMode) FontWeight.Bold else FontWeight.Medium,
                     color = if (!isLyricsMode) activeTextColor else inactiveTextColor
@@ -1534,7 +1537,7 @@ private fun PreviewCoverLyricsPillSwitch(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "歌词",
+                    text = stringResource(R.string.player_lyrics_tab),
                     fontSize = 9.5.sp,
                     fontWeight = if (isLyricsMode) FontWeight.Bold else FontWeight.Medium,
                     color = if (isLyricsMode) activeTextColor else inactiveTextColor
@@ -1624,7 +1627,9 @@ private fun OnboardingReadyWelcomePage(
         (if (state.hasMediaAudioPermission) 1 else 0) +
         (if (state.hasNearbyDevicesPermission) 1 else 0)
     val ls = state.settings.lyricsSettings
-    val styleSummary = "${ls.backgroundStyle.label} · ${ls.alignment.label} · ${ls.fontSize.label}"
+    val styleSummary = listOf(ls.backgroundStyle.labelRes, ls.alignment.labelRes, ls.fontSize.labelRes)
+        .map { stringResource(it) }
+        .joinToString(" · ")
 
     Column(
         modifier = Modifier
@@ -1700,7 +1705,7 @@ private fun OnboardingReadyWelcomePage(
                 }
         ) {
             Text(
-                text = "欢迎使用",
+                text = stringResource(R.string.onboarding_ready_title),
                 style = MiuixTheme.textStyles.title1,
                 fontWeight = FontWeight.Bold,
                 color = MiuixTheme.colorScheme.onBackground,
@@ -1708,7 +1713,7 @@ private fun OnboardingReadyWelcomePage(
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "一切已准备就绪，开启你的 Busic 音乐之旅",
+                text = stringResource(R.string.onboarding_ready_subtitle),
                 style = MiuixTheme.textStyles.body2,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 textAlign = TextAlign.Center
@@ -1728,8 +1733,8 @@ private fun OnboardingReadyWelcomePage(
             colors = CardDefaults.defaultColors(color = cardColor)
         ) {
             BasicComponent(
-                title = "系统权限",
-                summary = "已完成 $grantedCount / 3 项权限配置",
+                title = stringResource(R.string.onboarding_summary_permissions_title),
+                summary = stringResource(R.string.onboarding_summary_permissions_desc, grantedCount),
                 startAction = {
                     SourceIconBadge(icon = BusicIcons.Check, tint = QuickLocalAccent)
                 }
@@ -1739,7 +1744,7 @@ private fun OnboardingReadyWelcomePage(
                 color = MiuixTheme.colorScheme.dividerLine
             )
             BasicComponent(
-                title = "播放页样式",
+                title = stringResource(R.string.onboarding_summary_style_title),
                 summary = styleSummary,
                 startAction = {
                     SourceIconBadge(icon = BusicIcons.Lyrics, tint = QuickRecentAccent)
@@ -1757,9 +1762,9 @@ private fun OnboardingBottomBar(
     onPrimaryClick: () -> Unit
 ) {
     val buttonLabel = when (currentStep) {
-        0 -> "开始体验"
-        stepCount - 1 -> "进入 Busic"
-        else -> "下一步"
+        0 -> stringResource(R.string.onboarding_btn_start)
+        stepCount - 1 -> stringResource(R.string.onboarding_btn_enter)
+        else -> stringResource(R.string.onboarding_btn_next)
     }
 
     Column(

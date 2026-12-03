@@ -11,6 +11,7 @@ import android.provider.MediaStore
 import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import cn.bin.busic.R
 import cn.bin.busic.model.AudioTrack
 import cn.bin.busic.model.TrackSource
 import kotlinx.coroutines.CoroutineScope
@@ -205,10 +206,12 @@ class LocalAudioScanner(private val context: Context) {
                     } else {
                         null
                     }
+                    val unknownArtist = context.getString(R.string.unknown_artist)
+                    val unknownAlbum = context.getString(R.string.unknown_album)
                     val meta = IndexedMeta(
                         title = rawTitle,
-                        artist = if (rawArtist.isEmpty() || rawArtist == "<unknown>") "未知歌手" else rawArtist,
-                        album = if (rawAlbum.isEmpty() || rawAlbum == "<unknown>") "未知专辑" else rawAlbum,
+                        artist = if (rawArtist.isEmpty() || rawArtist == "<unknown>") unknownArtist else rawArtist,
+                        album = if (rawAlbum.isEmpty() || rawAlbum == "<unknown>") unknownAlbum else rawAlbum,
                         durationMs = if (durationCol >= 0) cursor.getLong(durationCol) else 0L,
                         bitrate = if (bitrateCol >= 0) cursor.getInt(bitrateCol) else 0,
                         albumArtUri = albumArtUri,
@@ -223,8 +226,10 @@ class LocalAudioScanner(private val context: Context) {
     }
 
     private fun extractFileMetadata(file: File): IndexedMeta {
+        val unknownArtist = context.getString(R.string.unknown_artist)
+        val unknownAlbum = context.getString(R.string.unknown_album)
         val fallbackTitle = file.nameWithoutExtension.ifBlank { file.name }
-        val fallbackAlbum = file.parentFile?.name?.ifBlank { "未知专辑" } ?: "未知专辑"
+        val fallbackAlbum = file.parentFile?.name?.ifBlank { unknownAlbum } ?: unknownAlbum
         return runCatching {
             val retriever = MediaMetadataRetriever()
             try {
@@ -232,7 +237,7 @@ class LocalAudioScanner(private val context: Context) {
                 val title = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
                     ?.trim()?.ifEmpty { null } ?: fallbackTitle
                 val artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
-                    ?.trim()?.ifEmpty { null } ?: "未知歌手"
+                    ?.trim()?.ifEmpty { null } ?: unknownArtist
                 val album = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
                     ?.trim()?.ifEmpty { null } ?: fallbackAlbum
                 val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
@@ -254,7 +259,7 @@ class LocalAudioScanner(private val context: Context) {
         }.getOrElse {
             IndexedMeta(
                 title = fallbackTitle,
-                artist = "未知歌手",
+                artist = unknownArtist,
                 album = fallbackAlbum,
                 durationMs = 0L,
                 bitrate = 0,
@@ -287,7 +292,7 @@ class LocalAudioScanner(private val context: Context) {
             "ogg" -> FormatInfo("OGG", isLossless = false, isHiRes = false)
             "m4a", "aac" -> FormatInfo("AAC", isLossless = false, isHiRes = false)
             "mp3" -> FormatInfo(if (bitrate >= 300_000) "MP3 HQ" else "MP3", isLossless = false, isHiRes = false)
-            else -> FormatInfo(ext.uppercase().ifEmpty { "音频" }, isLossless = false, isHiRes = false)
+            else -> FormatInfo(ext.uppercase().ifEmpty { context.getString(R.string.common_audio) }, isLossless = false, isHiRes = false)
         }
     }
 

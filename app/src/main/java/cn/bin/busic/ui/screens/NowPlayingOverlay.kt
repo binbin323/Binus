@@ -61,8 +61,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import cn.bin.busic.R
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
@@ -434,7 +436,7 @@ fun NowPlayingOverlay(
                                     .padding(horizontal = 12.dp, vertical = 4.dp)
                             ) {
                                 Text(
-                                    text = "${track.source.shortLabel} · ${track.formatBadge}",
+                                    text = "${stringResource(track.source.shortLabelRes)} · ${track.localizedFormatBadge()}",
                                     style = MiuixTheme.textStyles.footnote1,
                                     fontWeight = FontWeight.SemiBold,
                                     color = subFgColor
@@ -454,12 +456,16 @@ fun NowPlayingOverlay(
                             ) {
                                 Icon(
                                     imageVector = BusicIcons.StemMix,
-                                    contentDescription = "实时分轨",
+                                    contentDescription = stringResource(R.string.stem_realtime_desc),
                                     tint = if (stemConfig.enabled) activeAccentColor else fgColor,
                                     modifier = Modifier.size(13.dp)
                                 )
                                 Text(
-                                    text = if (stemConfig.enabled) "分轨 · ${stemConfig.badgeLabel}" else "分轨",
+                                    text = if (stemConfig.enabled) {
+                                        stringResource(R.string.stem_short_active, stemConfig.localizedBadgeLabel())
+                                    } else {
+                                        stringResource(R.string.stem_short)
+                                    },
                                     style = MiuixTheme.textStyles.footnote1,
                                     fontWeight = FontWeight.SemiBold,
                                     color = if (stemConfig.enabled) activeAccentColor else subFgColor
@@ -596,7 +602,7 @@ fun NowPlayingOverlay(
                         SharedPlayerTrackMeta(
                             trackId = track.id,
                             title = track.title,
-                            subtitle = "${track.artist} · ${track.album}",
+                            subtitle = track.localizedSubtitleText(),
                             titleStyle = MiuixTheme.textStyles.title2.copy(
                                 fontSize = titleSizeSp,
                                 lineHeight = (titleSizeSp.value * 1.24f).sp,
@@ -632,7 +638,7 @@ fun NowPlayingOverlay(
                             ) {
                                 Icon(
                                     imageVector = BusicIcons.Add,
-                                    contentDescription = "添加到歌单",
+                                    contentDescription = stringResource(R.string.player_add_to_playlist),
                                     tint = fgColor
                                 )
                             }
@@ -644,7 +650,7 @@ fun NowPlayingOverlay(
                             ) {
                                 Icon(
                                     imageVector = BusicIcons.Lyrics,
-                                    contentDescription = "查看歌词",
+                                    contentDescription = stringResource(R.string.player_view_lyrics),
                                     tint = fgColor,
                                     modifier = Modifier.size(22.dp)
                                 )
@@ -667,7 +673,9 @@ fun NowPlayingOverlay(
                             } else {
                                 BusicIcons.Favorites
                             },
-                            contentDescription = if (isFavorite) "取消喜欢" else "喜欢",
+                            contentDescription = stringResource(
+                                if (isFavorite) R.string.player_unlike else R.string.player_like
+                            ),
                             tint = heartTint,
                             modifier = Modifier.graphicsLayer {
                                 scaleX = heartScale.value
@@ -680,7 +688,7 @@ fun NowPlayingOverlay(
                 if (playback.errorMessage != null) {
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "无法播放当前音源（${playback.errorMessage}）",
+                        text = stringResource(R.string.player_playback_error, playback.errorMessage),
                         style = MiuixTheme.textStyles.footnote1,
                         color = if (isAmbient) Color(0xFFFF8A8A) else MiuixTheme.colorScheme.error,
                         modifier = Modifier
@@ -781,7 +789,7 @@ private fun NowPlayingTopChrome(
             ) {
                 if (sleepTimer.isActive) {
                     Text(
-                        text = sleepTimer.badgeText,
+                        text = sleepTimer.localizedBadgeText(),
                         style = MiuixTheme.textStyles.footnote1,
                         color = activeAccentColor,
                         fontWeight = FontWeight.SemiBold
@@ -795,7 +803,7 @@ private fun NowPlayingTopChrome(
                 ) {
                     Icon(
                         imageVector = BusicIcons.Timer,
-                        contentDescription = "定时关闭",
+                        contentDescription = stringResource(R.string.player_sleep_timer),
                         tint = if (sleepTimer.isActive) activeAccentColor else fgColor
                     )
                 }
@@ -890,7 +898,7 @@ private fun NowPlayingBottomTransport(
                         }
                         Icon(
                             imageVector = modeIcon,
-                            contentDescription = mode.label,
+                            contentDescription = stringResource(mode.labelRes),
                             tint = fgColor,
                             modifier = Modifier.size(22.dp)
                         )
@@ -906,7 +914,7 @@ private fun NowPlayingBottomTransport(
             ) {
                 Icon(
                     imageVector = BusicIcons.SkipPrevious,
-                    contentDescription = "上一首",
+                    contentDescription = stringResource(R.string.player_previous),
                     tint = fgColor,
                     modifier = Modifier.size(if (useCompactTransport) 26.dp else 32.dp)
                 )
@@ -934,7 +942,7 @@ private fun NowPlayingBottomTransport(
             ) {
                 Icon(
                     imageVector = BusicIcons.SkipNext,
-                    contentDescription = "下一首",
+                    contentDescription = stringResource(R.string.player_next),
                     tint = fgColor,
                     modifier = Modifier.size(if (useCompactTransport) 26.dp else 32.dp)
                 )
@@ -949,7 +957,7 @@ private fun NowPlayingBottomTransport(
                 ) {
                     Icon(
                         imageVector = BusicIcons.Playlist,
-                        contentDescription = "播放队列",
+                        contentDescription = stringResource(R.string.player_queue),
                         tint = fgColor,
                         modifier = Modifier.size(22.dp)
                     )
@@ -1006,7 +1014,7 @@ private fun CoverLyricsTopPillSwitch(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "封面",
+                    text = stringResource(R.string.player_cover_tab),
                     style = MiuixTheme.textStyles.footnote1,
                     fontWeight = if (!isLyricsMode) FontWeight.Bold else FontWeight.Medium,
                     color = if (!isLyricsMode) activeTextColor else inactiveTextColor
@@ -1024,7 +1032,7 @@ private fun CoverLyricsTopPillSwitch(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "歌词",
+                    text = stringResource(R.string.player_lyrics_tab),
                     style = MiuixTheme.textStyles.footnote1,
                     fontWeight = if (isLyricsMode) FontWeight.Bold else FontWeight.Medium,
                     color = if (isLyricsMode) activeTextColor else inactiveTextColor

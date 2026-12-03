@@ -1,6 +1,8 @@
 package cn.bin.busic.data.netease
 
 import android.os.Build
+import cn.bin.busic.R
+import cn.bin.busic.i18n.AppStrings
 import cn.bin.busic.model.AudioTrack
 import cn.bin.busic.model.NeteaseAccount
 import cn.bin.busic.model.NeteaseAlbumMeta
@@ -217,7 +219,11 @@ object NeteaseClient {
         val unikey = res.body.optString("unikey")
             .ifEmpty { res.body.optJSONObject("data")?.optString("unikey").orEmpty() }
         if (unikey.isBlank()) {
-            error(res.body.optString("message").ifEmpty { "获取网易云登录二维码失败" })
+            error(
+                res.body.optString("message").ifEmpty {
+                    AppStrings.get(R.string.error_netease_qr_key_failed, "Failed to get NetEase login QR code")
+                }
+            )
         }
         NeteaseQrKeyResult(
             key = unikey,
@@ -253,7 +259,7 @@ object NeteaseClient {
     suspend fun loginWithCookie(rawCookie: String): NeteaseAccount = withContext(Dispatchers.IO) {
         val parsed = parseCookieString(rawCookie)
         if (parsed["MUSIC_U"].isNullOrBlank()) {
-            error("Cookie 中缺少 MUSIC_U 字段")
+            error(AppStrings.get(R.string.error_netease_cookie_missing, "Cookie is missing the MUSIC_U field"))
         }
         val previous = exportCookies()
         sessionCookies.clear()
@@ -268,7 +274,12 @@ object NeteaseClient {
         if (account == null) {
             sessionCookies.clear()
             sessionCookies.putAll(previous)
-            error("Cookie 无效或已过期，请重新获取")
+            error(
+                AppStrings.get(
+                    R.string.error_netease_cookie_invalid,
+                    "Cookie is invalid or expired. Please obtain a new one."
+                )
+            )
         }
         streamUrlCache.clear()
         onCookiesChanged?.invoke(exportCookies())
@@ -372,7 +383,9 @@ object NeteaseClient {
                 add(
                     NeteasePlaylistMeta(
                         id = id,
-                        name = obj.optString("name").ifBlank { "网易云歌单" },
+                        name = obj.optString("name").ifBlank {
+                            AppStrings.get(R.string.netease_playlist_default, "NetEase Playlist")
+                        },
                         coverUrl = withPicSize(obj.optString("coverImgUrl").ifEmpty { null }, 300),
                         trackCount = obj.optInt("trackCount", 0),
                         creatorName = creator,
@@ -384,7 +397,7 @@ object NeteaseClient {
         }
     }
 
-    suspend fun fetchPlaylistTracks(playlistId: Long, playlistNameHint: String = "网易云歌单"): List<AudioTrack> =
+    suspend fun fetchPlaylistTracks(playlistId: Long, playlistNameHint: String = ""): List<AudioTrack> =
         withContext(Dispatchers.IO) {
             ensureAnonymousSession()
             val data = JSONObject()
@@ -394,7 +407,10 @@ object NeteaseClient {
             val res = sendRequest("/api/v6/playlist/detail", data, CryptoMode.EAPI)
             ensureOk(res.body)
             val playlistObj = res.body.optJSONObject("playlist") ?: return@withContext emptyList()
-            val folderName = playlistObj.optString("name").ifBlank { playlistNameHint }
+            val fallbackName = playlistNameHint.ifBlank {
+                AppStrings.get(R.string.netease_playlist_default, "NetEase Playlist")
+            }
+            val folderName = playlistObj.optString("name").ifBlank { fallbackName }
             val initialSongs = parseSongsArray(
                 playlistObj.optJSONArray("tracks"),
                 folderName = folderName,
@@ -428,16 +444,19 @@ object NeteaseClient {
 
     suspend fun fetchSongsByIds(
         songIds: List<Long>,
-        folderName: String = "网易云音乐",
+        folderName: String = "",
         sourceId: String = "netease"
     ): List<AudioTrack> = withContext(Dispatchers.IO) {
         if (songIds.isEmpty()) return@withContext emptyList()
         ensureAnonymousSession()
+        val resolvedFolderName = folderName.ifBlank {
+            AppStrings.get(R.string.common_netease_music, "NetEase Cloud Music")
+        }
         val cArray = songIds.joinToString(prefix = "[", postfix = "]") { "{\"id\":$it}" }
         val data = JSONObject().put("c", cArray)
         val res = sendRequest("/api/v3/song/detail", data, CryptoMode.EAPI)
         ensureOk(res.body)
-        parseSongsArray(res.body.optJSONArray("songs"), folderName, sourceId)
+        parseSongsArray(res.body.optJSONArray("songs"), resolvedFolderName, sourceId)
     }
 
     suspend fun fetchDailyRecommendSongs(): List<AudioTrack> = withContext(Dispatchers.IO) {
@@ -450,7 +469,11 @@ object NeteaseClient {
         ensureOk(res.body)
         val dailyArr = res.body.optJSONObject("data")?.optJSONArray("dailySongs")
             ?: res.body.optJSONArray("recommend")
-        parseSongsArray(dailyArr, folderName = "每日推荐", sourceId = "ncm_daily")
+        parseSongsArray(
+            dailyArr,
+            folderName = AppStrings.get(R.string.home_daily_recommend, "Daily Picks"),
+            sourceId = "ncm_daily"
+        )
     }
 
     suspend fun fetchLikeList(uid: Long): Set<Long> = withContext(Dispatchers.IO) {
@@ -492,7 +515,11 @@ object NeteaseClient {
             val res = sendRequest("/api/cloudsearch/pc", data, CryptoMode.EAPI)
             ensureOk(res.body)
             val songs = res.body.optJSONObject("result")?.optJSONArray("songs")
-            parseSongsArray(songs, folderName = "网易云搜索", sourceId = "ncm_search")
+            parseSongsArray(
+                songs,
+                folderName = AppStrings.get(R.string.search_netease_title, "NetEase Search"),
+                sourceId = "ncm_search"
+            )
         }
 
     // ===== Lyrics (YRC word-by-word + LRC + Translation + Romaji via /api/song/lyric/new) =====
@@ -594,7 +621,9 @@ object NeteaseClient {
                 add(
                     NeteasePlaylistMeta(
                         id = id,
-                        name = obj.optString("name").ifBlank { "网易云推荐歌单" },
+                        name = obj.optString("name").ifBlank {
+                            AppStrings.get(R.string.netease_recommend_playlist_default, "Recommended Playlist")
+                        },
                         coverUrl = withPicSize(cover.ifEmpty { null }, 360),
                         trackCount = obj.optInt("trackCount", 0),
                         creatorName = creator.ifEmpty { copywriter },
@@ -617,7 +646,8 @@ object NeteaseClient {
                     .put("total", true)
                 val res = sendRequest("/api/album/sublist", subData, CryptoMode.WEAPI)
                 if (res.body.optInt("code") == 200) {
-                    parseAlbumsArray(res.body.optJSONArray("data"), badge = "收藏专辑").forEach { album ->
+                    val savedBadge = AppStrings.get(R.string.netease_album_badge_saved, "Saved")
+                    parseAlbumsArray(res.body.optJSONArray("data"), badge = savedBadge).forEach { album ->
                         if (collected.size < limit && seenIds.add(album.id)) {
                             collected.add(album)
                         }
@@ -636,7 +666,8 @@ object NeteaseClient {
                     .put("limit", limit)
                 val res = sendRequest("/api/album/new", newData, CryptoMode.WEAPI)
                 if (res.body.optInt("code") == 200) {
-                    parseAlbumsArray(res.body.optJSONArray("albums"), badge = "新碟").forEach { album ->
+                    val newBadge = AppStrings.get(R.string.netease_album_badge_new, "New")
+                    parseAlbumsArray(res.body.optJSONArray("albums"), badge = newBadge).forEach { album ->
                         if (collected.size < limit && seenIds.add(album.id)) {
                             collected.add(album)
                         }
@@ -647,13 +678,16 @@ object NeteaseClient {
         collected
     }
 
-    suspend fun fetchAlbumTracks(albumId: Long, albumNameHint: String = "网易云专辑"): List<AudioTrack> =
+    suspend fun fetchAlbumTracks(albumId: Long, albumNameHint: String = ""): List<AudioTrack> =
         withContext(Dispatchers.IO) {
             ensureAnonymousSession()
             val res = sendRequest("/api/v1/album/$albumId", JSONObject(), CryptoMode.WEAPI)
             ensureOk(res.body)
             val albumObj = res.body.optJSONObject("album")
-            val albumName = albumObj?.optString("name")?.ifBlank { albumNameHint } ?: albumNameHint
+            val fallbackName = albumNameHint.ifBlank {
+                AppStrings.get(R.string.netease_album_default, "NetEase Album")
+            }
+            val albumName = albumObj?.optString("name")?.ifBlank { fallbackName } ?: fallbackName
             val fallbackCover = withPicSize(albumObj?.optString("picUrl")?.ifEmpty { null }, 400)
             parseSongsArray(
                 arr = res.body.optJSONArray("songs"),
@@ -688,14 +722,16 @@ object NeteaseClient {
                 val artist = when {
                     artistNames.isNotEmpty() -> artistNames.joinToString(" / ")
                     singleArtist.isNotEmpty() -> singleArtist
-                    else -> "未知歌手"
+                    else -> AppStrings.get(R.string.unknown_artist, "Unknown Artist")
                 }
                 add(
                     NeteaseAlbumMeta(
                         id = id,
-                        name = obj.optString("name").ifBlank { "未知专辑" },
-                        artist = artist,
+                        name = obj.optString("name").ifBlank {
+                            AppStrings.get(R.string.unknown_album, "Unknown Album")
+                        },
                         coverUrl = withPicSize(obj.optString("picUrl").ifEmpty { null }, 360),
+                        artist = artist,
                         trackCount = obj.optInt("size", 0),
                         badge = badge
                     )
@@ -768,14 +804,24 @@ object NeteaseClient {
         }
         val url = result.url
         if (url.isNullOrBlank()) {
-            throw IOException(result.errorMessage ?: "网易云音源不可播放（可能需要 VIP 或暂无版权）")
+            throw IOException(
+                result.errorMessage ?: AppStrings.get(
+                    R.string.error_netease_unplayable,
+                    "Track is unplayable (VIP or copyright restricted)"
+                )
+            )
         }
         return url
     }
 
     private fun parseSongUrlItem(item: JSONObject?, requestedAt: Long): NeteaseSongUrlResult {
         if (item == null) {
-            return NeteaseSongUrlResult(errorMessage = "获取网易云播放地址失败")
+            return NeteaseSongUrlResult(
+                errorMessage = AppStrings.get(
+                    R.string.error_netease_url_failed,
+                    "Failed to get NetEase stream URL"
+                )
+            )
         }
         val rawUrl = item.optString("url").takeIf { it.startsWith("http") }
         if (rawUrl != null) {
@@ -791,8 +837,14 @@ object NeteaseClient {
         }
         val fee = item.optInt("fee", 0)
         val msg = when (fee) {
-            1, 4 -> "该曲目需要网易云 VIP 或数字专辑权限"
-            else -> "该曲目暂无可用播放版权"
+            1, 4 -> AppStrings.get(
+                R.string.error_netease_vip_required,
+                "Requires NetEase VIP or digital album purchase"
+            )
+            else -> AppStrings.get(
+                R.string.error_netease_no_copyright,
+                "Track is unavailable due to copyright restrictions"
+            )
         }
         return NeteaseSongUrlResult(errorMessage = msg)
     }
@@ -806,12 +858,15 @@ object NeteaseClient {
     ): List<AudioTrack> {
         if (arr == null || arr.length() == 0) return emptyList()
         val nowSec = System.currentTimeMillis() / 1000L
+        val unknownSong = AppStrings.get(R.string.unknown_song, "Unknown Track")
+        val unknownArtist = AppStrings.get(R.string.unknown_artist, "Unknown Artist")
+        val unknownAlbum = AppStrings.get(R.string.unknown_album, "Unknown Album")
         return buildList(arr.length()) {
             for (i in 0 until arr.length()) {
                 val song = arr.optJSONObject(i) ?: continue
                 val songId = song.optLong("id", 0L)
                 if (songId <= 0L) continue
-                val title = song.optString("name").trim().ifEmpty { "未知歌曲" }
+                val title = song.optString("name").trim().ifEmpty { unknownSong }
                 val artistsArr = song.optJSONArray("ar") ?: song.optJSONArray("artists")
                 val artistNames = buildList {
                     if (artistsArr != null) {
@@ -821,9 +876,9 @@ object NeteaseClient {
                         }
                     }
                 }
-                val artist = if (artistNames.isEmpty()) "未知歌手" else artistNames.joinToString(" / ")
+                val artist = if (artistNames.isEmpty()) unknownArtist else artistNames.joinToString(" / ")
                 val albumObj = song.optJSONObject("al") ?: song.optJSONObject("album")
-                val albumName = albumObj?.optString("name")?.trim().orEmpty().ifEmpty { "未知专辑" }
+                val albumName = albumObj?.optString("name")?.trim().orEmpty().ifEmpty { unknownAlbum }
                 val coverUrl = withPicSize(albumObj?.optString("picUrl")?.ifEmpty { null }, 400)
                 val durationMs = song.optLong("dt", song.optLong("duration", 0L)).coerceAtLeast(0L)
 
@@ -871,7 +926,11 @@ object NeteaseClient {
         val code = body.optInt("code", 200)
         if (code != 200) {
             val msg = body.optString("message").ifEmpty { body.optString("msg") }
-            error(msg.ifEmpty { "网易云接口返回错误 ($code)" })
+            error(
+                msg.ifEmpty {
+                    AppStrings.get(R.string.error_netease_api_code, code, fallback = "NetEase API error ($code)")
+                }
+            )
         }
     }
 
@@ -1051,7 +1110,15 @@ object NeteaseClient {
                 }
             }
         }
-        throw IOException("网易云网络请求失败：${lastError?.message ?: "连接超时"}", lastError)
+        val reason = lastError?.message ?: AppStrings.get(R.string.error_timeout, "Connection timed out")
+        throw IOException(
+            AppStrings.get(
+                R.string.error_netease_network_timeout,
+                reason,
+                fallback = "NetEase request failed: $reason"
+            ),
+            lastError
+        )
     }
 
     private suspend fun ensureXeapiPublicKey(): NeteaseCrypto.XeapiPublicKey {
@@ -1089,10 +1156,10 @@ object NeteaseClient {
                 val payload = json.optJSONObject("data")
                 val encryptedData = payload?.optString("encryptedData").orEmpty()
                 if (json.optInt("code") != 200 || encryptedData.isEmpty()) {
-                    error("xeapi 公钥获取失败")
+                    error("Failed to fetch xeapi public key")
                 }
                 val decrypted = NeteaseCrypto.xeapiDecryptPublicKey(encryptedData)
-                if (decrypted.sk.isEmpty()) error("xeapi 公钥缺少 sk")
+                if (decrypted.sk.isEmpty()) error("xeapi public key missing sk")
                 xeapiPublicKey = decrypted
                 decrypted
             } finally {

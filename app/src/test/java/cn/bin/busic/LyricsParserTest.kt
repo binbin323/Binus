@@ -185,7 +185,8 @@ class LyricsParserTest {
         assertTrue(parsed.hasWordTiming)
         assertTrue(parsed.hasTranslation)
         assertTrue(parsed.hasRomaji)
-        assertEquals(listOf("词曲: Ayase"), parsed.credits)
+        // No Android Context in JVM tests, so AppStrings resolves to the English fallback
+        assertEquals(listOf("Songwriters: Ayase"), parsed.credits)
         assertEquals(2, parsed.lines.size)
 
         val l1 = parsed.lines[0]

@@ -12,7 +12,9 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import cn.bin.busic.R
 import cn.bin.busic.data.clampRestoredPositionMs
+import cn.bin.busic.i18n.AppStrings
 import cn.bin.busic.model.AudioTrack
 import cn.bin.busic.model.PlayMode
 import cn.bin.busic.model.TrackSource
@@ -111,7 +113,8 @@ internal object AudioTrackMediaItemCodec {
             durationMs = extras?.getLong(EXTRA_DURATION_MS, 0L) ?: 0L,
             folderName = extras?.getString(EXTRA_FOLDER_NAME).orEmpty(),
             folderPath = extras?.getString(EXTRA_FOLDER_PATH).orEmpty(),
-            formatBadge = extras?.getString(EXTRA_FORMAT_BADGE)?.ifEmpty { null } ?: "音频",
+            formatBadge = extras?.getString(EXTRA_FORMAT_BADGE)?.ifEmpty { null }
+                ?: AppStrings.get(R.string.common_audio, "Audio"),
             isLossless = extras?.getBoolean(EXTRA_IS_LOSSLESS, false) ?: false,
             isHiRes = extras?.getBoolean(EXTRA_IS_HIRES, false) ?: false,
             source = source,

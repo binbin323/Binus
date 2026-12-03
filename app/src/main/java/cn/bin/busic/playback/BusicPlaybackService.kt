@@ -18,8 +18,10 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import cn.bin.busic.R
 import cn.bin.busic.data.BusicPersistence
 import cn.bin.busic.data.netease.NeteaseClient
+import cn.bin.busic.i18n.AppStrings
 import cn.bin.busic.model.PlaybackSettings
 import java.io.IOException
 import java.util.concurrent.ExecutorService
@@ -85,6 +87,7 @@ class BusicPlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        AppStrings.init(applicationContext)
         persistence = BusicPersistence(applicationContext)
         val httpFactory = DefaultHttpDataSource.Factory()
             .setUserAgent(
@@ -100,7 +103,7 @@ class BusicPlaybackService : MediaSessionService() {
         val resolvingFactory = ResolvingDataSource.Factory(upstreamFactory) { dataSpec ->
             if (dataSpec.uri.scheme == "netease") {
                 val songId = dataSpec.uri.lastPathSegment?.toLongOrNull()
-                    ?: throw IOException("无效的网易云歌曲 ID")
+                    ?: throw IOException(getString(R.string.error_netease_invalid_song_id))
                 var lastErr: Throwable? = null
                 var resolvedUrl: String? = null
                 for (attempt in 0..2) {
@@ -114,7 +117,12 @@ class BusicPlaybackService : MediaSessionService() {
                         }
                     }
                 }
-                val finalUrl = resolvedUrl ?: throw (lastErr as? IOException ?: IOException(lastErr?.message ?: "获取网易云播放地址失败", lastErr))
+                val finalUrl = resolvedUrl ?: throw (
+                    lastErr as? IOException ?: IOException(
+                        lastErr?.message ?: getString(R.string.error_netease_url_failed),
+                        lastErr
+                    )
+                )
                 dataSpec.buildUpon()
                     .setUri(Uri.parse(finalUrl))
                     .build()

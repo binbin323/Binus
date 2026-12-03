@@ -1,6 +1,8 @@
 package cn.bin.busic.data
 
 import android.content.Context
+import cn.bin.busic.R
+import cn.bin.busic.i18n.AppStrings
 import cn.bin.busic.model.AudioTrack
 import cn.bin.busic.model.LyricAlignment
 import cn.bin.busic.model.LyricBackgroundStyle
@@ -172,7 +174,7 @@ class BusicPersistence internal constructor(filesDir: File) {
                             durationMs = o.optLong("durationMs", 0L),
                             folderName = o.optString("folderName"),
                             folderPath = o.optString("folderPath"),
-                            formatBadge = o.optString("formatBadge", "在线"),
+                            formatBadge = o.optString("formatBadge", AppStrings.get(R.string.common_online, "Online")),
                             isLossless = o.optBoolean("isLossless", false),
                             isHiRes = o.optBoolean("isHiRes", false),
                             source = TrackSource.ONLINE,
@@ -281,11 +283,11 @@ class BusicPersistence internal constructor(filesDir: File) {
                     add(
                         NeteaseAlbumMeta(
                             id = id,
-                            name = o.optString("name").ifBlank { "网易云专辑" },
+                            name = o.optString("name").ifBlank { AppStrings.get(R.string.netease_album_default, "NetEase Album") },
                             artist = o.optString("artist"),
                             coverUrl = o.optString("coverUrl").ifEmpty { null },
                             trackCount = o.optInt("trackCount", 0),
-                            badge = o.optString("badge").ifBlank { "网易云" }
+                            badge = o.optString("badge").ifBlank { AppStrings.get(R.string.common_netease, "NetEase") }
                         )
                     )
                 }
@@ -701,7 +703,7 @@ class BusicPersistence internal constructor(filesDir: File) {
             durationMs = o.optLong("durationMs", 0L),
             folderName = o.optString("folderName"),
             folderPath = o.optString("folderPath"),
-            formatBadge = o.optString("formatBadge", "音频"),
+            formatBadge = o.optString("formatBadge", AppStrings.get(R.string.common_audio, "Audio")),
             isLossless = o.optBoolean("isLossless", false),
             isHiRes = o.optBoolean("isHiRes", false),
             source = source,
@@ -748,7 +750,7 @@ class BusicPersistence internal constructor(filesDir: File) {
                 add(
                     NeteasePlaylistMeta(
                         id = id,
-                        name = o.optString("name").ifBlank { "网易云歌单" },
+                        name = o.optString("name").ifBlank { AppStrings.get(R.string.netease_playlist_default, "NetEase Playlist") },
                         coverUrl = o.optString("coverUrl").ifEmpty { null },
                         trackCount = o.optInt("trackCount", 0),
                         creatorName = o.optString("creatorName"),
@@ -791,7 +793,7 @@ class BusicPersistence internal constructor(filesDir: File) {
                         uri = o.optString("uri").ifBlank { "netease://song/$songId" },
                         albumArtUri = o.optString("albumArtUri").ifEmpty { null },
                         durationMs = o.optLong("durationMs", 0L),
-                        folderName = o.optString("folderName", "网易云音乐"),
+                        folderName = o.optString("folderName", AppStrings.get(R.string.common_netease_music, "NetEase Cloud Music")),
                         folderPath = o.optString("folderPath"),
                         formatBadge = o.optString("formatBadge", "HQ"),
                         isLossless = o.optBoolean("isLossless", false),

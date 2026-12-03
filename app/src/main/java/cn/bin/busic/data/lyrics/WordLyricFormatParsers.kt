@@ -1,5 +1,7 @@
 package cn.bin.busic.data.lyrics
 
+import cn.bin.busic.R
+import cn.bin.busic.i18n.AppStrings
 import cn.bin.busic.model.LyricLine
 import cn.bin.busic.model.LyricSourceType
 import cn.bin.busic.model.LyricWord
@@ -673,7 +675,12 @@ internal object WordLyricFormatParsers {
         val songwriters = findElementsByLocalName(head, "songwriter")
             .mapNotNull { it.textContent?.trim()?.takeIf { t -> t.isNotEmpty() } }
         if (songwriters.isNotEmpty()) {
-            credits += "词曲: ${songwriters.joinToString(" / ")}"
+            val joined = songwriters.joinToString(" / ")
+            credits += AppStrings.get(
+                R.string.lyric_credit_songwriters,
+                joined,
+                fallback = "Songwriters: $joined"
+            )
         }
 
         // Apple Music <iTunesMetadata> translations (prefer Simplified Chinese -> other Chinese -> first)
