@@ -1,7 +1,10 @@
 package cn.bin.busic.playback
 
+import android.app.ActivityOptions
+import android.app.PendingIntent
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -18,6 +21,7 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import cn.bin.busic.MainActivity
 import cn.bin.busic.R
 import cn.bin.busic.data.BusicPersistence
 import cn.bin.busic.data.netease.NeteaseClient
@@ -154,7 +158,22 @@ class BusicPlaybackService : MediaSessionService() {
             .build()
         player.addListener(playbackPersistListener)
         LivePlaybackConfig.attach(player)
-        mediaSession = MediaSession.Builder(this, player).build()
+        val nowPlayingIntent = Intent(this, MainActivity::class.java)
+            .setAction(MainActivity.ACTION_OPEN_NOW_PLAYING)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        // Some Quick Settings players send the session activity without granting launch privileges.
+        @Suppress("DEPRECATION")
+        val launchOptions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            ActivityOptions.makeBasic()
+                .setPendingIntentCreatorBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+                .toBundle()
+        } else {
+            null
+        }
+        val sessionActivity = PendingIntent.getActivity(this, 0, nowPlayingIntent, PendingIntent.FLAG_IMMUTABLE, launchOptions)
+        mediaSession = MediaSession.Builder(this, player)
+            .setSessionActivity(sessionActivity)
+            .build()
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {

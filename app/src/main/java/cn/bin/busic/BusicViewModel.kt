@@ -676,9 +676,9 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openNowPlaying() {
-        val currentTrack = _uiState.value.playback.currentTrack ?: return
+        // Media controls can launch the Activity before the playback controller has connected.
         _uiState.update { it.copy(isNowPlayingOpen = true) }
-        loadLyricsForTrack(currentTrack, forceRefresh = false)
+        _uiState.value.playback.currentTrack?.let { loadLyricsForTrack(it, forceRefresh = false) }
     }
 
     fun closeNowPlaying() {
