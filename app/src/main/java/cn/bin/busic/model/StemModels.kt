@@ -5,7 +5,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.res.stringResource
 import cn.bin.busic.R
-import cn.bin.busic.i18n.AppStrings
 import kotlin.math.abs
 
 enum class StemPreset(
@@ -128,11 +127,6 @@ data class StemSeparationConfig(
     }
 }
 
-@Immutable
-data class StemEngineStatus(
-    val isActive: Boolean = false,
-    val isStereoSource: Boolean = true,
-    val sampleRateHz: Int = 44_100,
-    val latencyMs: Int = 46,
-    val engineLabel: String = AppStrings.get(R.string.stem_engine_label, "Real-time Spectral DSP")
-)
+enum class StemEngineStatus {
+    IDLE, BUFFERING, ACTIVE, UNSUPPORTED, FAILED
+}

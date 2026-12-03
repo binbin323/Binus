@@ -240,7 +240,10 @@
     <string name="stem_preset_vocals_only">纯人声</string>
     <string name="stem_preset_karaoke_guide">跟唱微留</string>
     <string name="stem_preset_custom">自定义</string>
-    <string name="stem_engine_label">频域实时 DSP · 零模型</string>
+    <string name="stem_engine_label">Breeze · 端侧实时分轨</string>
+    <string name="stem_engine_preparing">正在准备 Breeze 分轨…</string>
+    <string name="stem_engine_unsupported">Breeze 不支持此音频格式，正在播放原声。</string>
+    <string name="stem_engine_failed">Breeze 分轨失败，正在播放原声。</string>
 
     <!-- 歌词舞台、设置与匹配 -->
     <string name="lyric_source_netease">网易云</string>

@@ -142,7 +142,7 @@ data class BusicUiState(
     val isStemMixerSheetOpen: Boolean = false,
     val isSleepTimerSheetOpen: Boolean = false,
     val stemConfig: StemSeparationConfig = StemSeparationConfig(),
-    val stemStatus: StemEngineStatus = StemEngineStatus(),
+    val stemStatus: StemEngineStatus = StemEngineStatus.IDLE,
     val isCreatePlaylistDialogOpen: Boolean = false,
     val isAddOnlineSourceDialogOpen: Boolean = false,
     val actionSheetTrack: AudioTrack? = null,
@@ -693,7 +693,7 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // ===== Real-time Vocal / Accompaniment Stem Separation (Spectral STFT DSP) =====
+    // ===== Real-time Vocal / Accompaniment Stem Separation =====
 
     fun setStemMixerSheetOpen(open: Boolean) {
         _uiState.update { it.copy(isStemMixerSheetOpen = open) }

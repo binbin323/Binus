@@ -240,7 +240,10 @@
     <string name="stem_preset_vocals_only">Vocals Only</string>
     <string name="stem_preset_karaoke_guide">Guide Vocals</string>
     <string name="stem_preset_custom">Custom</string>
-    <string name="stem_engine_label">Real-time Spectral DSP</string>
+    <string name="stem_engine_label">Breeze · On-device separation</string>
+    <string name="stem_engine_preparing">Preparing Breeze separation…</string>
+    <string name="stem_engine_unsupported">Breeze does not support this audio format. Playing the original mix.</string>
+    <string name="stem_engine_failed">Breeze separation failed. Playing the original mix.</string>
 
     <!-- Lyrics Stage, Settings & Matching -->
     <string name="lyric_source_netease">NetEase</string>

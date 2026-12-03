@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.bin.busic.R
+import cn.bin.busic.model.StemEngineStatus
 import cn.bin.busic.model.StemSeparationConfig
 import cn.bin.busic.ui.motion.bouncyClickable
 import top.yukonga.miuix.kmp.basic.Card
@@ -68,6 +69,7 @@ fun StemMixerBottomSheet(
     show: Boolean,
     backdrop: LayerBackdrop,
     config: StemSeparationConfig,
+    status: StemEngineStatus,
     onDismiss: () -> Unit,
     onSetEnabled: (Boolean) -> Unit,
     onBalanceChange: (Float) -> Unit
@@ -87,12 +89,18 @@ fun StemMixerBottomSheet(
                 .padding(top = 4.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // 1. Clean Master Switch (no description / summary text)
             Card(modifier = Modifier.fillMaxWidth()) {
+                val summary = when (if (config.enabled) status else StemEngineStatus.IDLE) {
+                    StemEngineStatus.BUFFERING -> R.string.stem_engine_preparing
+                    StemEngineStatus.UNSUPPORTED -> R.string.stem_engine_unsupported
+                    StemEngineStatus.FAILED -> R.string.stem_engine_failed
+                    StemEngineStatus.IDLE, StemEngineStatus.ACTIVE -> R.string.stem_engine_label
+                }
                 SwitchPreference(
                     checked = config.enabled,
                     onCheckedChange = onSetEnabled,
-                    title = stemTitle
+                    title = stemTitle,
+                    summary = stringResource(summary)
                 )
             }
 

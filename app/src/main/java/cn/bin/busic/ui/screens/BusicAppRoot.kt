@@ -718,6 +718,7 @@ private fun BusicRootModals(
             show = state.isStemMixerSheetOpen,
             backdrop = modalBackdrop,
             config = state.stemConfig,
+            status = state.stemStatus,
             onDismiss = { viewModel.setStemMixerSheetOpen(false) },
             onSetEnabled = viewModel::setStemSeparationEnabled,
             onBalanceChange = viewModel::setStemBalance

@@ -133,7 +133,7 @@ class BusicPlaybackService : MediaSessionService() {
         val mediaSourceFactory = DefaultMediaSourceFactory(this)
             .setDataSourceFactory(resolvingFactory)
 
-        val stemAudioProcessor = SpectralStemAudioProcessor()
+        val stemAudioProcessor = BreezeStemAudioProcessor(assets)
         val renderersFactory = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(
                 context: android.content.Context,
@@ -142,7 +142,7 @@ class BusicPlaybackService : MediaSessionService() {
             ): AudioSink {
                 return DefaultAudioSink.Builder(context)
                     // Keep enableFloatOutput = false so Media3 never skips audioProcessorChain
-                    // (SpectralStemAudioProcessor) when playing 24-bit/32-bit/float Hi-Res FLAC.
+                    // when playing 24-bit/32-bit/float Hi-Res FLAC.
                     .setEnableFloatOutput(false)
                     .setAudioProcessors(arrayOf(stemAudioProcessor))
                     .build()
