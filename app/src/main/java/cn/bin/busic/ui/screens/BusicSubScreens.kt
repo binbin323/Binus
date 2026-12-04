@@ -682,7 +682,8 @@ fun SettingsScreen(
     onOpenLocalFolders: () -> Unit,
     onOpenNetease: () -> Unit,
     onOpenQqMusic: () -> Unit,
-    onOpenOnlineSources: () -> Unit
+    onOpenOnlineSources: () -> Unit,
+    onOpenAbout: () -> Unit
 ) {
     val context = LocalContext.current
     val scrollBehavior = MiuixScrollBehavior()
@@ -924,6 +925,10 @@ fun SettingsScreen(
                         summary = stringResource(R.string.settings_language_summary),
                         backdrop = screenBackdrop,
                         renderInRootScaffold = false
+                    )
+                    ArrowPreference(
+                        title = stringResource(R.string.settings_about_title),
+                        onClick = onOpenAbout
                     )
                 }
             }

@@ -247,6 +247,14 @@
     <string name="settings_section_general">General</string>
     <string name="settings_language_title">Language</string>
     <string name="settings_language_summary">Follow system (English fallback) or choose manually</string>
+    <string name="settings_about_title">About</string>
+    <string name="about_version">Version %1$s</string>
+    <string name="about_developer">Developer</string>
+    <string name="about_credits">Credits</string>
+    <string name="about_miuix_summary">Jetpack Compose UI components</string>
+    <string name="about_open_source_licenses">Open-source licenses</string>
+    <string name="about_open_source_summary">View the licenses for third-party components</string>
+    <string name="about_open_link_failed">Couldn’t open the link</string>
     <string name="language_system">Follow System</string>
     <string name="language_english">English</string>
     <string name="language_chinese">简体中文</string>

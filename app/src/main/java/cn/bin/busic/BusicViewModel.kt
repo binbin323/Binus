@@ -36,6 +36,7 @@ import cn.bin.busic.model.NeteasePlaylistMeta
 import cn.bin.busic.model.NeteaseQuality
 import cn.bin.busic.model.OnlineSourceConfig
 import cn.bin.busic.model.OnlineSourceKind
+import cn.bin.busic.model.OpenSourceComponent
 import cn.bin.busic.model.PlayMode
 import cn.bin.busic.model.PlaybackSettings
 import cn.bin.busic.model.SleepTimerOption
@@ -104,6 +105,9 @@ sealed interface DetailPage {
     data object OnlineSources : DetailPage
     data object LocalFolders : DetailPage
     data object Settings : DetailPage
+    data object About : DetailPage
+    data object OpenSourceLicenses : DetailPage
+    data class OpenSourceLicense(val component: OpenSourceComponent) : DetailPage
     data object Netease : DetailPage
     data object QqMusic : DetailPage
     data object NeteaseDaily : DetailPage

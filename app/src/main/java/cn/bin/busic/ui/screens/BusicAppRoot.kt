@@ -416,9 +416,25 @@ fun BusicAppRoot(viewModel: BusicViewModel) {
                                                 onOpenLocalFolders = { viewModel.openDetail(DetailPage.LocalFolders) },
                                                 onOpenNetease = { viewModel.openDetail(DetailPage.Netease) },
                                                 onOpenQqMusic = viewModel::openQqMusic,
-                                                onOpenOnlineSources = { viewModel.openDetail(DetailPage.OnlineSources) }
+                                                onOpenOnlineSources = { viewModel.openDetail(DetailPage.OnlineSources) },
+                                                onOpenAbout = { viewModel.openDetail(DetailPage.About) }
                                             )
                                         }
+
+                                        DetailPage.About -> AboutScreen(
+                                            onBack = viewModel::closeDetail,
+                                            onOpenLicenses = { viewModel.openDetail(DetailPage.OpenSourceLicenses) }
+                                        )
+
+                                        DetailPage.OpenSourceLicenses -> OpenSourceLicensesScreen(
+                                            onBack = viewModel::closeDetail,
+                                            onOpenLicense = { viewModel.openDetail(DetailPage.OpenSourceLicense(it)) }
+                                        )
+
+                                        is DetailPage.OpenSourceLicense -> OpenSourceLicenseScreen(
+                                            component = targetRoute.component,
+                                            onBack = viewModel::closeDetail
+                                        )
 
                                         DetailPage.QqMusic -> {
                                             val library = viewModel.qqMusicLibrary
