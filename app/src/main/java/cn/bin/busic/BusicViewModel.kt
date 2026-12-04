@@ -3,8 +3,7 @@ package cn.bin.busic
 import android.Manifest
 import android.app.Application
 import android.content.pm.PackageManager
-import android.net.Uri
-import android.os.Environment
+import android.util.Log
 import androidx.compose.runtime.Immutable
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
@@ -61,7 +60,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 import java.util.UUID
 
 /**
@@ -110,7 +108,6 @@ sealed interface DetailPage {
 @Immutable
 data class BusicUiState(
     val hasAudioPermission: Boolean = false,
-    val hasMediaAudioPermission: Boolean = false,
     val hasNearbyDevicesPermission: Boolean = false,
     val hasNotificationPermission: Boolean = false,
     val hasCompletedOnboarding: Boolean = false,
@@ -300,7 +297,6 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
     private val _uiState = MutableStateFlow(
         BusicUiState(
             hasAudioPermission = checkAudioPermission(),
-            hasMediaAudioPermission = checkMediaAudioPermission(),
             hasNearbyDevicesPermission = checkNearbyDevicesPermission(),
             hasNotificationPermission = checkNotificationPermission()
         )
@@ -316,6 +312,8 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
     private var playbackCheckpointJob: Job? = null
     private var initializedPersistence = false
     private var hasHydratedPlayback = false
+    private var pendingLocalPlayback: PersistedPlaybackState? = null
+    private var localScanJob: Job? = null
     private var lastLoadedLyricsKey: String? = null
 
     @Volatile
@@ -403,14 +401,6 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
             playerEngine.setPlayMode(effectivePlayMode)
             LivePlaybackConfig.update(saved.settings)
 
-            // Restore last played song, queue, and exact progress immediately (zero wait for disk scan or network)
-            restorePersistedPlayback(
-                savedPlayback = savedPlayback,
-                legacyLastTrackId = saved.lastTrackId,
-                playMode = effectivePlayMode
-            )
-            hasHydratedPlayback = true
-
             // 2. Kick off NetEase Home pre-fetch IMMEDIATELY in parallel during launch animation!
             if (NeteaseClient.hasUserSession()) {
                 if (saved.neteaseAccount != null) {
@@ -423,41 +413,40 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
                 loadNeteaseDiscovery()
             }
 
-            // 3. Scan local audio concurrently (never blocks NetEase startup pre-fetch)
-            viewModelScope.launch {
-                if (checkAudioPermission()) {
-                    scanLocalLibraryInternal(saved.lastTrackId, effectivePlayMode)
-                } else if (playerEngine.snapshot.value.queue.isEmpty()) {
-                    val initialPool = _uiState.value.allTracks
-                    if (initialPool.isNotEmpty()) {
-                        restoreLastQueue(initialPool, saved.lastTrackId, effectivePlayMode)
-                    }
-                }
+            val hadAudioPermission = checkAudioPermission()
+            val scannedLocal = hadAudioPermission && loadLocalLibrary()
+            if (!scannedLocal && savedPlayback?.queue?.any { it.source == TrackSource.LOCAL } == true) {
+                pendingLocalPlayback = savedPlayback
             }
+            restorePersistedPlayback(
+                savedPlayback = savedPlayback,
+                legacyLastTrackId = saved.lastTrackId,
+                playMode = effectivePlayMode
+            )
+            hasHydratedPlayback = true
+            restoreLibraryQueueIfEmpty(saved.lastTrackId, effectivePlayMode)
+            if (!hadAudioPermission && checkAudioPermission()) scanLocalLibrary()
         }
     }
 
-    private suspend fun restorePersistedPlayback(
+    private fun restorePersistedPlayback(
         savedPlayback: PersistedPlaybackState?,
         legacyLastTrackId: String?,
         playMode: PlayMode
     ): Boolean {
         if (savedPlayback != null && savedPlayback.queue.isNotEmpty()) {
-            val hasStorageAccess = checkAudioPermission()
-            val validQueue = withContext(Dispatchers.IO) {
-                savedPlayback.queue.filter { track ->
-                    if (!hasStorageAccess || track.source != TrackSource.LOCAL || !track.uri.startsWith("file://")) {
-                        true
-                    } else {
-                        val path = Uri.parse(track.uri).path
-                        !path.isNullOrBlank() && File(path).exists()
-                    }
-                }
+            val localById = _uiState.value.localTracks.associateBy { it.id }
+            val localByUri = _uiState.value.localTracks.associateBy { it.uri }
+            val validQueue = savedPlayback.queue.mapNotNull { track ->
+                if (track.source == TrackSource.LOCAL) localById[track.id] ?: localByUri[track.uri] else track
             }
-            if (validQueue.isNotEmpty()) {
+            if (validQueue.isNotEmpty() &&
+                (pendingLocalPlayback == null || savedPlayback.currentTrack?.source != TrackSource.LOCAL)
+            ) {
                 val targetId = savedPlayback.currentTrackId ?: savedPlayback.currentTrack?.id
-                val exactIdx = targetId?.let { id -> validQueue.indexOfFirst { it.id == id } }
-                    ?.takeIf { it >= 0 }
+                val exactIdx = validQueue.indexOfFirst {
+                    it.id == targetId || it.uri == savedPlayback.currentTrack?.uri
+                }.takeIf { it >= 0 }
                 val targetIdx = exactIdx ?: savedPlayback.currentIndex.coerceIn(0, validQueue.lastIndex)
                 val targetPos = if (exactIdx != null) savedPlayback.positionMs else 0L
                 playerEngine.restoreQueueWithoutPlaying(
@@ -471,7 +460,7 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         // Legacy fallback when upgrading from older state that only stored lastTrackId
-        if (!legacyLastTrackId.isNullOrBlank()) {
+        if (pendingLocalPlayback == null && !legacyLastTrackId.isNullOrBlank()) {
             val state = _uiState.value
             val found = state.trackById[legacyLastTrackId]
             if (found != null) {
@@ -497,10 +486,6 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun checkAudioPermission(): Boolean {
-        return Environment.isExternalStorageManager()
-    }
-
-    private fun checkMediaAudioPermission(): Boolean {
         return ContextCompat.checkSelfPermission(
             getApplication(),
             Manifest.permission.READ_MEDIA_AUDIO
@@ -519,10 +504,6 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
             getApplication(),
             Manifest.permission.POST_NOTIFICATIONS
         ) == PackageManager.PERMISSION_GRANTED
-    }
-
-    fun updateMediaAudioPermission(granted: Boolean) {
-        _uiState.update { it.copy(hasMediaAudioPermission = granted) }
     }
 
     fun updateNearbyDevicesPermission(granted: Boolean) {
@@ -548,47 +529,67 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(isOnboardingVisible = true) }
     }
 
-    fun refreshStoragePermissionAndScan() {
+    fun refreshAudioPermissionAndScan() {
         val granted = checkAudioPermission()
-        val mediaAudioGranted = checkMediaAudioPermission()
-        val nearbyGranted = checkNearbyDevicesPermission()
-        val notifGranted = checkNotificationPermission()
         val wasGranted = _uiState.value.hasAudioPermission
         _uiState.update {
             it.copy(
                 hasAudioPermission = granted,
-                hasMediaAudioPermission = mediaAudioGranted,
-                hasNearbyDevicesPermission = nearbyGranted,
-                hasNotificationPermission = notifGranted
+                localTracks = if (granted) it.localTracks else emptyList(),
+                hasNearbyDevicesPermission = checkNearbyDevicesPermission(),
+                hasNotificationPermission = checkNotificationPermission()
             )
         }
-        if (granted && (!wasGranted || _uiState.value.localTracks.isEmpty())) {
-            scanLocalLibrary()
-        }
+        if (!granted) localScanJob?.cancel()
+        if (granted && (!wasGranted || _uiState.value.localTracks.isEmpty())) scanLocalLibrary()
     }
 
     fun scanLocalLibrary() {
+        if (!hasHydratedPlayback || localScanJob?.isActive == true) return
         if (!checkAudioPermission()) {
-            _uiState.update { it.copy(hasAudioPermission = false) }
+            _uiState.update { it.copy(hasAudioPermission = false, localTracks = emptyList()) }
             return
         }
-        viewModelScope.launch {
-            scanLocalLibraryInternal(
-                lastTrackId = playerEngine.snapshot.value.currentTrack?.id,
-                playMode = playerEngine.snapshot.value.playMode
-            )
+        localScanJob = viewModelScope.launch {
+            if (!loadLocalLibrary()) return@launch
+            val playback = playerEngine.snapshot.value
+            val pending = pendingLocalPlayback
+            pendingLocalPlayback = null
+            if (pending != null && !playback.isPlaying) {
+                restorePersistedPlayback(pending, pending.currentTrackId, playback.playMode)
+            }
+            restoreLibraryQueueIfEmpty(playback.currentTrack?.id, playback.playMode)
         }
     }
 
-    private suspend fun scanLocalLibraryInternal(lastTrackId: String?, playMode: PlayMode) {
+    private suspend fun loadLocalLibrary(): Boolean {
         _uiState.update { it.copy(hasAudioPermission = true, isScanningLocal = true) }
-        val local = scanner.scanAll()
-        _uiState.update { it.copy(localTracks = local, isScanningLocal = false) }
-        if (local.isNotEmpty()) {
+        return try {
+            val local = scanner.scanAll()
+            if (!checkAudioPermission()) return false
+            _uiState.update { it.copy(localTracks = local) }
             playerEngine.refreshQueueTrackMetadata(local.associateBy { it.id })
+            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.w("BusicViewModel", "Could not query MediaStore audio", error)
+            false
+        } finally {
+            val granted = checkAudioPermission()
+            _uiState.update {
+                it.copy(
+                    hasAudioPermission = granted,
+                    localTracks = if (granted) it.localTracks else emptyList(),
+                    isScanningLocal = false
+                )
+            }
         }
+    }
+
+    private fun restoreLibraryQueueIfEmpty(lastTrackId: String?, playMode: PlayMode) {
         val combined = _uiState.value.allTracks
-        if (playerEngine.snapshot.value.queue.isEmpty() && combined.isNotEmpty()) {
+        if (pendingLocalPlayback == null && playerEngine.snapshot.value.queue.isEmpty() && combined.isNotEmpty()) {
             restoreLastQueue(combined, lastTrackId, playMode)
         }
     }
@@ -966,11 +967,13 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
 
     // ===== Playback Controls =====
     fun playTrack(track: AudioTrack, queue: List<AudioTrack> = _uiState.value.allTracks) {
+        pendingLocalPlayback = null
         playerEngine.playTrack(track, queue)
     }
 
     fun playTracksAll(tracks: List<AudioTrack>, shuffle: Boolean = false) {
         if (tracks.isEmpty()) return
+        pendingLocalPlayback = null
         val mode = if (shuffle) PlayMode.SHUFFLE else PlayMode.ORDER
         playerEngine.setPlayMode(mode)
         val first = if (shuffle) tracks.random() else tracks.first()
@@ -980,12 +983,16 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun playNextInQueue(track: AudioTrack) {
+        pendingLocalPlayback = null
         playerEngine.playNextInQueue(track)
         _uiState.update { it.copy(actionSheetTrack = null) }
         persistPlaybackState(immediate = true)
     }
 
-    fun togglePlayPause() = playerEngine.togglePlayPause()
+    fun togglePlayPause() {
+        if (playerEngine.snapshot.value.currentTrack != null) pendingLocalPlayback = null
+        playerEngine.togglePlayPause()
+    }
     fun skipNext() = playerEngine.skipNext()
     fun skipPrevious() = playerEngine.skipPrevious()
     fun seekTo(positionMs: Long) {
@@ -994,6 +1001,7 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
     }
     fun jumpToQueueIndex(index: Int) = playerEngine.jumpToQueueIndex(index)
     fun removeFromQueue(index: Int) {
+        pendingLocalPlayback = null
         playerEngine.removeFromQueue(index)
         persistPlaybackState(immediate = true)
     }
@@ -1838,7 +1846,7 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun persistPlaybackState(immediate: Boolean = false) {
-        if (!hasHydratedPlayback) return
+        if (!hasHydratedPlayback || pendingLocalPlayback != null) return
         playbackPersistJob?.cancel()
         playbackPersistJob = viewModelScope.launch {
             if (!immediate) {
@@ -1852,7 +1860,7 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun flushPlaybackPersistence() {
-        if (!hasHydratedPlayback) return
+        if (!hasHydratedPlayback || pendingLocalPlayback != null) return
         val snapshot = buildCurrentPlaybackSnapshot()
         if (snapshot.queue.isEmpty()) return
         playbackPersistJob?.cancel()
@@ -1911,7 +1919,7 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
-        if (hasHydratedPlayback) {
+        if (hasHydratedPlayback && pendingLocalPlayback == null) {
             val snapshot = buildCurrentPlaybackSnapshot()
             if (snapshot.queue.isNotEmpty()) {
                 persistence.saveLastPlaybackBlocking(snapshot)

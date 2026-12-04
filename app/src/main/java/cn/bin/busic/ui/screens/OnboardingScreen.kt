@@ -124,9 +124,7 @@ private val PreviewPaletteAccent = Color(0xFF8CD6FF)
 @Composable
 fun OnboardingScreen(
     state: BusicUiState,
-    onRequestStoragePermission: () -> Unit,
-    onRescanLocal: () -> Unit,
-    onRequestMediaAudioPermission: () -> Unit,
+    onRequestAudioPermission: () -> Unit,
     onRequestNearbyDevicesPermission: () -> Unit,
     onUpdateLyricsSettings: ((LyricsDisplaySettings) -> LyricsDisplaySettings) -> Unit,
     onComplete: () -> Unit,
@@ -205,9 +203,7 @@ fun OnboardingScreen(
                         state = state,
                         cardColor = cardColor,
                         isActive = isActive,
-                        onRequestStoragePermission = onRequestStoragePermission,
-                        onRescanLocal = onRescanLocal,
-                        onRequestMediaAudioPermission = onRequestMediaAudioPermission,
+                        onRequestAudioPermission = onRequestAudioPermission,
                         onRequestNearbyDevicesPermission = onRequestNearbyDevicesPermission
                     )
                     3 -> OnboardingPlayerCustomizePage(
@@ -553,14 +549,12 @@ private fun OnboardingPermissionsPage(
     state: BusicUiState,
     cardColor: Color,
     isActive: Boolean,
-    onRequestStoragePermission: () -> Unit,
-    onRescanLocal: () -> Unit,
-    onRequestMediaAudioPermission: () -> Unit,
+    onRequestAudioPermission: () -> Unit,
     onRequestNearbyDevicesPermission: () -> Unit
 ) {
     val headerProgress = remember { Animatable(0f) }
     val cardProgress = remember { Animatable(0f) }
-    val rowProgresses = remember { List(3) { Animatable(0f) } }
+    val rowProgresses = remember { List(2) { Animatable(0f) } }
 
     LaunchedEffect(isActive) {
         if (isActive) {
@@ -583,7 +577,6 @@ private fun OnboardingPermissionsPage(
 
     val scrollState = rememberScrollState()
     val grantedCount = (if (state.hasAudioPermission) 1 else 0) +
-        (if (state.hasMediaAudioPermission) 1 else 0) +
         (if (state.hasNearbyDevicesPermission) 1 else 0)
 
     Column(
@@ -632,46 +625,22 @@ private fun OnboardingPermissionsPage(
                 },
             colors = CardDefaults.defaultColors(color = cardColor)
         ) {
-            // 1. Storage Permission (All Files Access)
-            val storageSummary = when {
-                state.isScanningLocal -> stringResource(R.string.onboarding_perm_storage_scanning)
+            val audioSummary = when {
+                state.isScanningLocal -> stringResource(R.string.onboarding_audio_scanning)
                 state.hasAudioPermission && state.localTracks.isNotEmpty() ->
-                    stringResource(R.string.onboarding_perm_storage_scanned, state.localTracks.size)
-                state.hasAudioPermission -> stringResource(R.string.onboarding_perm_storage_granted)
-                else -> stringResource(R.string.onboarding_perm_storage_desc)
+                    stringResource(R.string.onboarding_audio_scanned, state.localTracks.size)
+                state.hasAudioPermission -> stringResource(R.string.onboarding_perm_audio_granted)
+                else -> stringResource(R.string.onboarding_perm_audio_desc)
             }
             PermissionRowItem(
                 progress = rowProgresses[0].value,
-                title = stringResource(R.string.onboarding_perm_storage_title),
-                summary = storageSummary,
-                icon = BusicIcons.FolderFill,
-                tint = QuickLocalAccent,
-                granted = state.hasAudioPermission,
-                busyLabel = if (state.isScanningLocal) stringResource(R.string.home_local_scanning) else null,
-                onClick = {
-                    if (state.hasAudioPermission) onRescanLocal() else onRequestStoragePermission()
-                }
-            )
-
-            HorizontalDivider(
-                modifier = Modifier.padding(horizontal = 16.dp),
-                color = MiuixTheme.colorScheme.dividerLine
-            )
-
-            // 2. Music & Audio Permission (READ_MEDIA_AUDIO)
-            PermissionRowItem(
-                progress = rowProgresses[1].value,
                 title = stringResource(R.string.onboarding_perm_audio_title),
-                summary = if (state.hasMediaAudioPermission) {
-                    stringResource(R.string.onboarding_perm_audio_granted)
-                } else {
-                    stringResource(R.string.onboarding_perm_audio_desc)
-                },
+                summary = audioSummary,
                 icon = BusicIcons.Music,
                 tint = QuickRecentAccent,
-                granted = state.hasMediaAudioPermission,
-                busyLabel = null,
-                onClick = onRequestMediaAudioPermission
+                granted = state.hasAudioPermission,
+                busyLabel = if (state.isScanningLocal) stringResource(R.string.home_local_scanning) else null,
+                onClick = onRequestAudioPermission
             )
 
             HorizontalDivider(
@@ -679,9 +648,8 @@ private fun OnboardingPermissionsPage(
                 color = MiuixTheme.colorScheme.dividerLine
             )
 
-            // 3. Nearby Devices Permission (BLUETOOTH_CONNECT)
             PermissionRowItem(
-                progress = rowProgresses[2].value,
+                progress = rowProgresses[1].value,
                 title = stringResource(R.string.onboarding_perm_bt_title),
                 summary = if (state.hasNearbyDevicesPermission) {
                     stringResource(R.string.onboarding_perm_bt_granted)
@@ -1624,7 +1592,6 @@ private fun OnboardingReadyWelcomePage(
     }
 
     val grantedCount = (if (state.hasAudioPermission) 1 else 0) +
-        (if (state.hasMediaAudioPermission) 1 else 0) +
         (if (state.hasNearbyDevicesPermission) 1 else 0)
     val ls = state.settings.lyricsSettings
     val styleSummary = listOf(ls.backgroundStyle.labelRes, ls.alignment.labelRes, ls.fontSize.labelRes)

@@ -1,6 +1,7 @@
 package cn.bin.busic.ui.screens
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -57,6 +58,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -74,6 +76,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.core.app.ActivityCompat
 import cn.bin.busic.BusicUiState
 import cn.bin.busic.BusicViewModel
 import cn.bin.busic.DetailPage
@@ -144,26 +147,28 @@ fun BusicAppRoot(viewModel: BusicViewModel) {
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.refreshStoragePermissionAndScan()
+                viewModel.refreshAudioPermissionAndScan()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val requestAudioPermission: () -> Unit = remember(context) {
-        {
-            val appIntent = Intent(
-                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                Uri.parse("package:${context.packageName}")
-            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            runCatching {
-                context.startActivity(appIntent)
-            }.onFailure {
-                val fallback = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                runCatching { context.startActivity(fallback) }
-            }
+    var triedAudioPermission by rememberSaveable { mutableStateOf(false) }
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        triedAudioPermission = true
+        viewModel.refreshAudioPermissionAndScan()
+    }
+    val requestAudioPermission: () -> Unit = {
+        val activity = context as? Activity
+        val permission = Manifest.permission.READ_MEDIA_AUDIO
+        val canRetry = activity?.let { ActivityCompat.shouldShowRequestPermissionRationale(it, permission) } != false
+        if (triedAudioPermission && !canRetry) {
+            openAppPermissionSettings(context)
+        } else {
+            audioPermissionLauncher.launch(permission)
         }
     }
 
@@ -594,7 +599,7 @@ fun BusicAppRoot(viewModel: BusicViewModel) {
                 OnboardingOverlayHost(
                     state = state,
                     viewModel = viewModel,
-                    onRequestStoragePermission = requestAudioPermission
+                    onRequestAudioPermission = requestAudioPermission
                 )
             }
 
@@ -622,32 +627,22 @@ fun BusicAppRoot(viewModel: BusicViewModel) {
     }
 }
 
+private fun openAppPermissionSettings(context: android.content.Context) {
+    val intent = Intent(
+        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        Uri.parse("package:${context.packageName}")
+    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { context.startActivity(intent) }
+}
+
 @Composable
 private fun OnboardingOverlayHost(
     state: BusicUiState,
     viewModel: BusicViewModel,
-    onRequestStoragePermission: () -> Unit
+    onRequestAudioPermission: () -> Unit
 ) {
     val context = LocalContext.current
-    var triedMediaAudio by remember { mutableStateOf(false) }
     var triedNearbyDevices by remember { mutableStateOf(false) }
-
-    val openAppPermissionSettings: () -> Unit = remember(context) {
-        {
-            val intent = Intent(
-                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                Uri.parse("package:${context.packageName}")
-            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            runCatching { context.startActivity(intent) }
-        }
-    }
-
-    val mediaAudioLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        triedMediaAudio = true
-        viewModel.updateMediaAudioPermission(granted)
-    }
 
     val nearbyDevicesLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -666,22 +661,14 @@ private fun OnboardingOverlayHost(
     ) {
         OnboardingScreen(
             state = state,
-            onRequestStoragePermission = onRequestStoragePermission,
-            onRescanLocal = viewModel::scanLocalLibrary,
-            onRequestMediaAudioPermission = {
-                if (state.hasMediaAudioPermission) {
-                    viewModel.scanLocalLibrary()
-                } else if (triedMediaAudio) {
-                    openAppPermissionSettings()
-                } else {
-                    mediaAudioLauncher.launch(Manifest.permission.READ_MEDIA_AUDIO)
-                }
+            onRequestAudioPermission = {
+                if (state.hasAudioPermission) viewModel.scanLocalLibrary() else onRequestAudioPermission()
             },
             onRequestNearbyDevicesPermission = {
                 if (state.hasNearbyDevicesPermission) {
                     // Already granted
                 } else if (triedNearbyDevices) {
-                    openAppPermissionSettings()
+                    openAppPermissionSettings(context)
                 } else {
                     nearbyDevicesLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
                 }

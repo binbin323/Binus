@@ -1,7 +1,10 @@
 package cn.bin.busic.data.lyrics
 
-import java.io.File
-import java.io.RandomAccessFile
+import android.content.ContentResolver
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import java.io.DataInputStream
+import java.io.FileInputStream
 import java.nio.charset.Charset
 
 /**
@@ -14,44 +17,54 @@ object EmbeddedLyricsReader {
 
     private const val MAX_LYRIC_BYTES = 512 * 1024
 
-    fun readFromFile(file: File): String? {
-        if (!file.exists() || !file.isFile || file.length() < 16L) return null
-        val ext = file.extension.lowercase()
-        return runCatching {
-            when (ext) {
-                "flac" -> readFlacVorbisLyrics(file)
-                "mp3" -> readId3v2Uslt(file)
-                "m4a", "mp4", "aac", "alac" -> readMp4LyricsAtom(file)
-                else -> readId3v2Uslt(file) ?: readFlacVorbisLyrics(file)
+    fun readFromUri(resolver: ContentResolver, uri: Uri, extension: String?): String? = runCatching {
+        val descriptor = resolver.openFileDescriptor(uri, "r") ?: return@runCatching null
+        ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { stream ->
+            val raf = SeekableAudio(stream)
+            if (raf.length() < 16L) return@use null
+            when (extension?.lowercase()) {
+                "flac" -> readFlacVorbisLyrics(raf)
+                "mp3" -> readId3v2Uslt(raf)
+                "m4a", "mp4", "aac", "alac" -> readMp4LyricsAtom(raf)
+                else -> readId3v2Uslt(raf) ?: readFlacVorbisLyrics(raf) ?: readMp4LyricsAtom(raf)
             }
-        }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+        }
+    }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+
+    private class SeekableAudio(stream: FileInputStream) {
+        private val channel = stream.channel
+        private val input = DataInputStream(stream)
+        val filePointer: Long get() = channel.position()
+        fun length(): Long = channel.size()
+        fun seek(position: Long) { channel.position(position) }
+        fun read(bytes: ByteArray): Int = input.read(bytes)
+        fun readFully(bytes: ByteArray) = input.readFully(bytes)
     }
 
-    private fun readFlacVorbisLyrics(file: File): String? {
-        RandomAccessFile(file, "r").use { raf ->
-            val magic = ByteArray(4)
-            if (raf.read(magic) != 4 || String(magic, Charsets.US_ASCII) != "fLaC") return null
+    private fun readFlacVorbisLyrics(raf: SeekableAudio): String? {
+        raf.seek(0L)
+        val magic = ByteArray(4)
+        if (raf.read(magic) != 4 || String(magic, Charsets.US_ASCII) != "fLaC") return null
 
-            var isLast = false
-            while (!isLast && raf.filePointer + 4 <= raf.length()) {
-                val header = ByteArray(4)
-                if (raf.read(header) != 4) break
-                val firstByte = header[0].toInt() and 0xFF
-                isLast = (firstByte and 0x80) != 0
-                val blockType = firstByte and 0x7F
-                val blockLen = ((header[1].toInt() and 0xFF) shl 16) or
-                    ((header[2].toInt() and 0xFF) shl 8) or
-                    (header[3].toInt() and 0xFF)
+        var isLast = false
+        while (!isLast && raf.filePointer + 4 <= raf.length()) {
+            val header = ByteArray(4)
+            if (raf.read(header) != 4) break
+            val firstByte = header[0].toInt() and 0xFF
+            isLast = (firstByte and 0x80) != 0
+            val blockType = firstByte and 0x7F
+            val blockLen = ((header[1].toInt() and 0xFF) shl 16) or
+                ((header[2].toInt() and 0xFF) shl 8) or
+                (header[3].toInt() and 0xFF)
 
-                if (blockType == 4 && blockLen in 8..MAX_LYRIC_BYTES) {
-                    val data = ByteArray(blockLen)
-                    raf.readFully(data)
-                    return parseVorbisCommentBlock(data)
-                } else {
-                    val nextPos = raf.filePointer + blockLen
-                    if (nextPos > raf.length()) break
-                    raf.seek(nextPos)
-                }
+            if (blockType == 4 && blockLen in 8..MAX_LYRIC_BYTES) {
+                val data = ByteArray(blockLen)
+                raf.readFully(data)
+                return parseVorbisCommentBlock(data)
+            } else {
+                val nextPos = raf.filePointer + blockLen
+                if (nextPos > raf.length()) break
+                raf.seek(nextPos)
             }
         }
         return null
@@ -86,47 +99,46 @@ object EmbeddedLyricsReader {
         return null
     }
 
-    private fun readId3v2Uslt(file: File): String? {
-        RandomAccessFile(file, "r").use { raf ->
-            val header = ByteArray(10)
-            if (raf.read(header) != 10) return null
-            if (header[0] != 'I'.code.toByte() || header[1] != 'D'.code.toByte() || header[2] != '3'.code.toByte()) {
-                return null
+    private fun readId3v2Uslt(raf: SeekableAudio): String? {
+        raf.seek(0L)
+        val header = ByteArray(10)
+        if (raf.read(header) != 10) return null
+        if (header[0] != 'I'.code.toByte() || header[1] != 'D'.code.toByte() || header[2] != '3'.code.toByte()) {
+            return null
+        }
+        val majorVersion = header[3].toInt() and 0xFF
+        if (majorVersion !in 3..4) return null
+        val flags = header[5].toInt() and 0xFF
+        val tagSize = readSyncSafeInt(header, 6)
+        val tagEnd = (10L + tagSize).coerceAtMost(raf.length())
+
+        // Skip extended header if present
+        if ((flags and 0x40) != 0 && raf.filePointer + 4 <= tagEnd) {
+            val extSizeBytes = ByteArray(4)
+            raf.readFully(extSizeBytes)
+            val extSize = if (majorVersion == 4) readSyncSafeInt(extSizeBytes, 0) else readIntBE(extSizeBytes, 0)
+            val skip = if (majorVersion == 4) (extSize - 4).coerceAtLeast(0) else extSize.coerceAtLeast(0)
+            raf.seek((raf.filePointer + skip).coerceAtMost(tagEnd))
+        }
+
+        while (raf.filePointer + 10 <= tagEnd) {
+            val frameHeader = ByteArray(10)
+            raf.readFully(frameHeader)
+            if (frameHeader[0].toInt() == 0) break // padding
+            val frameId = String(frameHeader, 0, 4, Charsets.US_ASCII)
+            val frameSize = if (majorVersion == 4) {
+                readSyncSafeInt(frameHeader, 4)
+            } else {
+                readIntBE(frameHeader, 4)
             }
-            val majorVersion = header[3].toInt() and 0xFF
-            if (majorVersion !in 3..4) return null
-            val flags = header[5].toInt() and 0xFF
-            val tagSize = readSyncSafeInt(header, 6)
-            val tagEnd = (10L + tagSize).coerceAtMost(raf.length())
+            if (frameSize <= 0 || raf.filePointer + frameSize > tagEnd) break
 
-            // Skip extended header if present
-            if ((flags and 0x40) != 0 && raf.filePointer + 4 <= tagEnd) {
-                val extSizeBytes = ByteArray(4)
-                raf.readFully(extSizeBytes)
-                val extSize = if (majorVersion == 4) readSyncSafeInt(extSizeBytes, 0) else readIntBE(extSizeBytes, 0)
-                val skip = if (majorVersion == 4) (extSize - 4).coerceAtLeast(0) else extSize.coerceAtLeast(0)
-                raf.seek((raf.filePointer + skip).coerceAtMost(tagEnd))
-            }
-
-            while (raf.filePointer + 10 <= tagEnd) {
-                val frameHeader = ByteArray(10)
-                raf.readFully(frameHeader)
-                if (frameHeader[0].toInt() == 0) break // padding
-                val frameId = String(frameHeader, 0, 4, Charsets.US_ASCII)
-                val frameSize = if (majorVersion == 4) {
-                    readSyncSafeInt(frameHeader, 4)
-                } else {
-                    readIntBE(frameHeader, 4)
-                }
-                if (frameSize <= 0 || raf.filePointer + frameSize > tagEnd) break
-
-                if (frameId == "USLT" && frameSize <= MAX_LYRIC_BYTES) {
-                    val frameData = ByteArray(frameSize)
-                    raf.readFully(frameData)
-                    decodeUsltFrame(frameData)?.let { return it }
-                } else {
-                    raf.seek(raf.filePointer + frameSize)
-                }
+            if (frameId == "USLT" && frameSize <= MAX_LYRIC_BYTES) {
+                val frameData = ByteArray(frameSize)
+                raf.readFully(frameData)
+                decodeUsltFrame(frameData)?.let { return it }
+            } else {
+                raf.seek(raf.filePointer + frameSize)
             }
         }
         return null
@@ -172,14 +184,11 @@ object EmbeddedLyricsReader {
         }
     }
 
-    private fun readMp4LyricsAtom(file: File): String? {
-        RandomAccessFile(file, "r").use { raf ->
-            return scanMp4Container(raf, 0L, raf.length(), depth = 0)
-        }
-    }
+    private fun readMp4LyricsAtom(raf: SeekableAudio): String? =
+        scanMp4Container(raf, 0L, raf.length(), depth = 0)
 
     private fun scanMp4Container(
-        raf: RandomAccessFile,
+        raf: SeekableAudio,
         start: Long,
         end: Long,
         depth: Int

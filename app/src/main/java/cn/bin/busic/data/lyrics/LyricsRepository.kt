@@ -3,6 +3,7 @@ package cn.bin.busic.data.lyrics
 import android.content.Context
 import android.net.Uri
 import android.util.LruCache
+import cn.bin.busic.data.localAudioFile
 import cn.bin.busic.data.netease.NeteaseClient
 import cn.bin.busic.executeWithRetry
 import cn.bin.busic.i18n.isUnknownArtistName
@@ -161,7 +162,7 @@ internal object LocalSidecarLyricsResolver {
     }
 }
 
-class LyricsRepository(context: Context) {
+class LyricsRepository(private val context: Context) {
 
     companion object {
         private const val CACHE_VERSION = 3
@@ -181,11 +182,12 @@ class LyricsRepository(context: Context) {
         forceRefresh: Boolean = false
     ): ParsedLyrics? = withContext(Dispatchers.IO) {
         val cacheKey = buildCacheKey(track.id, manualBoundSongId)
-        val localSidecarSig = if (track.source == TrackSource.LOCAL && (manualBoundSongId == null || manualBoundSongId <= 0L)) {
-            resolveAudioFile(track)?.let { LocalSidecarLyricsResolver.computeSidecarSignature(it) }.orEmpty()
+        val companionAudioFile = if (track.source == TrackSource.LOCAL && (manualBoundSongId == null || manualBoundSongId <= 0L)) {
+            localAudioFile(context, Uri.parse(track.uri))
         } else {
-            ""
+            null
         }
+        val localSidecarSig = companionAudioFile?.let(LocalSidecarLyricsResolver::computeSidecarSignature).orEmpty()
 
         if (!forceRefresh) {
             memoryCache.get(cacheKey)?.let { (cachedSig, cachedLyrics) ->
@@ -228,7 +230,7 @@ class LyricsRepository(context: Context) {
             }
 
             TrackSource.LOCAL -> {
-                resolveLocalTrackLyrics(track)
+                resolveLocalTrackLyrics(track, companionAudioFile)
             }
 
             TrackSource.ONLINE -> {
@@ -248,20 +250,10 @@ class LyricsRepository(context: Context) {
         runCatching { diskFileForKey(key).delete() }
     }
 
-    private fun resolveAudioFile(track: AudioTrack): File? {
-        if (!track.uri.startsWith("file://")) return null
-        val path = Uri.parse(track.uri).path ?: return null
-        return File(path)
-    }
-
-    private fun resolveLocalSidecar(track: AudioTrack): ParsedLyrics? {
-        val audioFile = resolveAudioFile(track) ?: return null
-        return LocalSidecarLyricsResolver.resolveForAudioFile(track.id, audioFile)
-    }
-
-    private fun resolveLocalEmbedded(track: AudioTrack): ParsedLyrics? {
-        val file = resolveAudioFile(track) ?: return null
-        val rawText = EmbeddedLyricsReader.readFromFile(file) ?: return null
+    private fun resolveLocalEmbedded(track: AudioTrack, audioFile: File?): ParsedLyrics? {
+        val rawText = EmbeddedLyricsReader.readFromUri(
+            context.contentResolver, Uri.parse(track.uri), audioFile?.extension
+        ) ?: return null
         return LyricsParser.parseLocalLyrics(
             trackId = track.id,
             rawText = rawText,
@@ -270,13 +262,13 @@ class LyricsRepository(context: Context) {
         ).takeIf { it.lines.isNotEmpty() || it.isPureMusic }
     }
 
-    private suspend fun resolveLocalTrackLyrics(track: AudioTrack): ParsedLyrics? {
-        val sidecar = resolveLocalSidecar(track)
+    private suspend fun resolveLocalTrackLyrics(track: AudioTrack, audioFile: File?): ParsedLyrics? {
+        val sidecar = audioFile?.let { LocalSidecarLyricsResolver.resolveForAudioFile(track.id, it) }
         if (sidecar != null && sidecar.hasWordTiming) {
             return sidecar
         }
 
-        val embedded = resolveLocalEmbedded(track)
+        val embedded = resolveLocalEmbedded(track, audioFile)
         if (embedded != null && embedded.hasWordTiming) {
             return if (sidecar != null && (!embedded.hasTranslation || !embedded.hasRomaji)) {
                 LyricsParser.mergeExternalSecondaryLines(embedded, sidecar, toleranceMs = 450L)
