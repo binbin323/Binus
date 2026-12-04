@@ -1,12 +1,8 @@
 package cn.bin.busic.ui.screens
 
-import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
 import android.net.Uri
-import android.os.Environment
-import android.provider.MediaStore
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.lifecycle.Lifecycle
@@ -54,9 +50,11 @@ import cn.bin.busic.i18n.AppStrings
 import cn.bin.busic.BusicUiState
 import cn.bin.busic.DetailPage
 import cn.bin.busic.executeWithRetry
+import cn.bin.busic.data.deleteSavedQrQuietly
 import cn.bin.busic.data.netease.NeteaseClient
 import cn.bin.busic.data.netease.NeteaseQrState
 import cn.bin.busic.data.netease.QrCodeGenerator
+import cn.bin.busic.data.saveLoginQrToGallery
 import cn.bin.busic.model.AudioTrack
 import cn.bin.busic.model.NeteaseAccount
 import cn.bin.busic.model.NeteasePlaylistMeta
@@ -506,45 +504,11 @@ private fun saveQrToGallery(context: Context, qrUrl: String): Uri? {
         )
     }.getOrNull() ?: return null
 
-    val resolver = context.contentResolver
-    val nowMs = System.currentTimeMillis()
-    val values = ContentValues().apply {
-        put(MediaStore.Images.Media.DISPLAY_NAME, "busic_netease_qr_$nowMs.png")
-        put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-        put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Busic")
-        put(MediaStore.Images.Media.DATE_TAKEN, nowMs)
-        put(MediaStore.Images.Media.IS_PENDING, 1)
-    }
-
-    val uri = runCatching {
-        resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-    }.getOrNull() ?: run {
+    return try {
+        saveLoginQrToGallery(context, bitmap, "busic_netease_qr")
+    } finally {
         bitmap.recycle()
-        return null
     }
-
-    val written = runCatching {
-        resolver.openOutputStream(uri)?.use { out ->
-            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
-        } == true
-    }.getOrDefault(false)
-    bitmap.recycle()
-
-    if (!written) {
-        runCatching { resolver.delete(uri, null, null) }
-        return null
-    }
-
-    val commit = ContentValues().apply {
-        put(MediaStore.Images.Media.IS_PENDING, 0)
-    }
-    runCatching { resolver.update(uri, commit, null, null) }
-    return uri
-}
-
-private fun deleteSavedQrQuietly(context: Context, uri: Uri?) {
-    if (uri == null) return
-    runCatching { context.contentResolver.delete(uri, null, null) }
 }
 
 private fun launchNeteaseApp(context: Context): Boolean {

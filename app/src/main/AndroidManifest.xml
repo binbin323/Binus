@@ -10,6 +10,8 @@
 
     <queries>
         <package android:name="com.netease.cloudmusic" />
+        <package android:name="com.tencent.mobileqq" />
+        <package android:name="com.tencent.mm" />
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="orpheus" />

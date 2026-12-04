@@ -5,6 +5,8 @@ import android.net.Uri
 import android.util.LruCache
 import cn.bin.busic.data.localAudioFile
 import cn.bin.busic.data.netease.NeteaseClient
+import cn.bin.busic.data.qqmusic.QqMusicCatalog
+import cn.bin.busic.model.LyricBinding
 import cn.bin.busic.executeWithRetry
 import cn.bin.busic.i18n.isUnknownArtistName
 import cn.bin.busic.model.AudioTrack
@@ -165,7 +167,7 @@ internal object LocalSidecarLyricsResolver {
 class LyricsRepository(private val context: Context) {
 
     companion object {
-        private const val CACHE_VERSION = 3
+        private const val CACHE_VERSION = 4
         private const val MIN_MATCH_SCORE_FALLBACK = 45
         private const val MIN_MATCH_SCORE_WORD_UPGRADE = 70
         private const val MAX_WORD_CANDIDATE_PROBES = 3
@@ -178,11 +180,11 @@ class LyricsRepository(private val context: Context) {
 
     suspend fun loadLyrics(
         track: AudioTrack,
-        manualBoundSongId: Long? = null,
+        binding: LyricBinding? = null,
         forceRefresh: Boolean = false
     ): ParsedLyrics? = withContext(Dispatchers.IO) {
-        val cacheKey = buildCacheKey(track.id, manualBoundSongId)
-        val companionAudioFile = if (track.source == TrackSource.LOCAL && (manualBoundSongId == null || manualBoundSongId <= 0L)) {
+        val cacheKey = buildCacheKey(track.id, binding)
+        val companionAudioFile = if (track.source == TrackSource.LOCAL && binding == null) {
             localAudioFile(context, Uri.parse(track.uri))
         } else {
             null
@@ -199,16 +201,13 @@ class LyricsRepository(private val context: Context) {
             }
         }
 
-        // 1. User manually bound a NetEase song ID
-        if (manualBoundSongId != null && manualBoundSongId > 0L) {
-            val raw = executeWithRetry(maxRetries = 2) {
-                NeteaseClient.fetchLyric(manualBoundSongId)
+        if (binding != null) {
+            val parsed = if (binding.source == TrackSource.QQ_MUSIC) {
+                fetchQqLyrics(track.id, binding.songId)
+            } else {
+                val raw = executeWithRetry(maxRetries = 2) { NeteaseClient.fetchLyric(binding.songId) }
+                LyricsParser.parseNetease(track.id, raw, isMatched = track.neteaseSongId != binding.songId)
             }
-            val parsed = LyricsParser.parseNetease(
-                trackId = track.id,
-                raw = raw,
-                isMatched = track.neteaseSongId != manualBoundSongId
-            )
             if (parsed.lines.isNotEmpty() || parsed.isPureMusic) {
                 saveToCache(cacheKey, localSidecarSig, parsed)
                 return@withContext parsed
@@ -218,6 +217,7 @@ class LyricsRepository(private val context: Context) {
 
         // 2. Source-specific resolution pipeline
         val resolved: ParsedLyrics? = when (track.source) {
+            TrackSource.QQ_MUSIC -> track.qqMusicSongId?.let { fetchQqLyrics(track.id, it) }
             TrackSource.NETEASE -> {
                 val songId = track.neteaseSongId ?: track.id.removePrefix("ncm_").toLongOrNull()
                 if (songId != null && songId > 0L) {
@@ -244,8 +244,11 @@ class LyricsRepository(private val context: Context) {
         resolved
     }
 
-    fun clearCacheForTrack(trackId: String, manualBoundSongId: Long? = null) {
-        val key = buildCacheKey(trackId, manualBoundSongId)
+    private suspend fun fetchQqLyrics(trackId: String, songId: Long): ParsedLyrics =
+        LyricsParser.parseQqMusic(trackId, songId, QqMusicCatalog.fetchLyrics(songId))
+
+    fun clearCacheForTrack(trackId: String, binding: LyricBinding? = null) {
+        val key = buildCacheKey(trackId, binding)
         memoryCache.remove(key)
         runCatching { diskFileForKey(key).delete() }
     }
@@ -409,9 +412,9 @@ class LyricsRepository(private val context: Context) {
             .trim()
     }
 
-    private fun buildCacheKey(trackId: String, manualBoundSongId: Long?): String {
-        return if (manualBoundSongId != null && manualBoundSongId > 0L) {
-            "${trackId}#bind_${manualBoundSongId}"
+    private fun buildCacheKey(trackId: String, binding: LyricBinding?): String {
+        return if (binding != null) {
+            if (binding.source == TrackSource.QQ_MUSIC) "${trackId}#bind_qq_${binding.songId}" else "${trackId}#bind_${binding.songId}"
         } else {
             trackId
         }

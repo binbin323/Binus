@@ -32,6 +32,10 @@ Busic 是一款 Android 本地音乐播放器。它通过 Android 媒体库读�
 
 需要 Android 14 或更高版本。安装后，在「本地音乐」授予「音乐与音频」权限，即可查看系统媒体库中的音频。添加歌曲后，可在本地曲库手动重新扫描。
 
+在「设置 → 音乐与音源 → QQ 音乐」或「我的 → QQ 音乐」可以登录 QQ 音乐。选择 QQ 或微信，点击「保存并打开」，在对应 App 的「扫一扫」中从相册选择二维码并确认。登录后可从这两个入口打开 QQ 音乐曲库，查看「我喜欢」、创建歌单和编辑其中的曲目。
+
+「在线搜索」同时查询网易云和 QQ 音乐，结果末尾显示 NCM 或 QQ。播放 QQ 曲目时可显示 QRC 逐字歌词，也可以在播放页的歌词匹配中为本地或其他平台曲目选择 QQ 音乐歌词。
+
 ## 从源码构建
 
 使用 Android Studio 打开项目，准备 JDK 21 和 Android SDK 37.2。项目使用 Kotlin、Jetpack Compose、Miuix、Media3 和 ONNX Runtime。
@@ -47,6 +51,8 @@ Windows PowerShell 使用 `./gradlew.bat :app:assembleDebug`。APK 位于 `app/b
 ## 致谢
 
 - 网易云音乐 API 备份 + 增强。[NeteaseCloudMusicApiEnhanced](https://github.com/neteasecloudmusicapienhanced/api-enhanced)
+- QQ 音乐登录、搜索、播放和歌词接口参考。[SPlayer-Next](https://github.com/SPlayer-Dev/SPlayer-Next)
+- QQ 音乐歌单读写接口参考。[QQMusicApi](https://github.com/L-1124/QQMusicApi)
 - 用于构建应用界面的 Compose 组件库。[Miuix](https://github.com/compose-miuix-ui/miuix)
 
 ## 免责声明

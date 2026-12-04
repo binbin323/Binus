@@ -38,8 +38,7 @@ internal object WordLyricFormatParsers {
     private val KRC_LANGUAGE_TAG_REGEX = Regex("""^\[language:([^]]+)]$""", RegexOption.IGNORE_CASE)
     private val POSTFIX_WORD_TAG_REGEX = Regex("""\((-?\d+),(-?\d+)(?:,-?\d+)?\)""")
     private val LYS_PROP_LINE_REGEX = Regex("""^\[(\d+)](.*)$""")
-    private val QRC_LYRIC_CONTENT_ATTR_REGEX = Regex("""LyricContent\s*=\s*"([^"]*)"""")
-    private val QRC_LYRIC_CONTENT_SINGLE_ATTR_REGEX = Regex("""LyricContent\s*=\s*'([^']*)'""")
+    private val QRC_LYRIC_CONTENT_ATTR_REGEX = Regex("""(\bLyricContent\s*=\s*)(["'])(.*?)\2""", RegexOption.DOT_MATCHES_ALL)
 
     private val TTML_HMS_REGEX = Regex("""^(\d+):(\d{1,2}):(\d{1,2})(?:[.,](\d+))?$""")
     private val TTML_MS_REGEX = Regex("""^(\d+):(\d{1,2})(?:[.,](\d+))?$""")
@@ -320,9 +319,14 @@ internal object WordLyricFormatParsers {
         val trimmed = raw.trim().removePrefix("\uFEFF")
         if (!trimmed.contains("LyricContent", ignoreCase = true)) return trimmed
 
-        // First try structured XML parsing for <Lyric_1 LyricContent="..."/>
+        // XML normalizes literal line breaks in attributes. Preserve the lyric line boundaries in cloud QRC.
+        val xmlWithLyricLineBreaks = QRC_LYRIC_CONTENT_ATTR_REGEX.replace(trimmed) { match ->
+            val (_, prefix, quote, lyrics) = match.groupValues
+            val escapedLyrics = lyrics.replace("\r\n", "&#10;").replace("\r", "&#10;").replace("\n", "&#10;")
+            "$prefix$quote$escapedLyrics$quote"
+        }
         val xmlExtracted = runCatching {
-            val doc = parseXmlDocument(trimmed)
+            val doc = parseXmlDocument(xmlWithLyricLineBreaks)
             val allNodes = doc.getElementsByTagName("*")
             var best: String? = null
             for (i in 0 until allNodes.length) {
@@ -342,9 +346,8 @@ internal object WordLyricFormatParsers {
 
         // Fallback regex extraction when XML contains unescaped characters inside LyricContent
         val match = QRC_LYRIC_CONTENT_ATTR_REGEX.find(trimmed)
-            ?: QRC_LYRIC_CONTENT_SINGLE_ATTR_REGEX.find(trimmed)
         return if (match != null) {
-            decodeXmlEntities(match.groupValues[1])
+            decodeXmlEntities(match.groupValues[3])
         } else {
             trimmed
         }

@@ -47,6 +47,8 @@ import cn.bin.busic.i18n.localizedAlbum
 import cn.bin.busic.i18n.localizedArtist
 import cn.bin.busic.model.AudioTrack
 import cn.bin.busic.model.LyricAlignment
+import cn.bin.busic.model.LyricBinding
+import cn.bin.busic.model.toLyricBinding
 import cn.bin.busic.model.LyricBackgroundStyle
 import cn.bin.busic.model.LyricBottomControlStyle
 import cn.bin.busic.model.LyricFontSize
@@ -339,10 +341,10 @@ fun LyricsMatchBottomSheet(
     searchResults: List<AudioTrack>,
     isSearching: Boolean,
     errorMessage: String?,
-    boundSongId: Long?,
+    boundSongId: LyricBinding?,
     onDismiss: () -> Unit,
     onSearch: (String) -> Unit,
-    onSelectCandidate: (Long) -> Unit
+    onSelectCandidate: (LyricBinding) -> Unit
 ) {
     val defaultQuery = remember(currentTrack.id) {
         buildString {
@@ -469,15 +471,15 @@ fun LyricsMatchBottomSheet(
                             items = searchResults,
                             key = { idx, item -> "${idx}_${item.id}" }
                         ) { index, candidate ->
-                            val songId = candidate.neteaseSongId ?: return@itemsIndexed
-                            val isBound = boundSongId == songId
+                            val binding = candidate.toLyricBinding() ?: return@itemsIndexed
+                            val isBound = boundSongId == binding
                             val shape = groupedCardShape(index, count)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(shape)
                                     .background(MiuixTheme.colorScheme.surfaceContainer)
-                                    .clickable { onSelectCandidate(songId) }
+                                    .clickable { onSelectCandidate(binding) }
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -510,6 +512,10 @@ fun LyricsMatchBottomSheet(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                }
+                                candidate.source.onlineBadge?.let { label ->
+                                    Text(label, style = MiuixTheme.textStyles.footnote1,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                                 }
                                 if (isBound) {
                                     Box(

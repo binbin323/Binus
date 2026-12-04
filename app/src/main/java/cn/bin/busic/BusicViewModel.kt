@@ -15,6 +15,9 @@ import cn.bin.busic.data.PersistedBusicData
 import cn.bin.busic.data.PersistedPlaybackState
 import cn.bin.busic.data.lyrics.LyricsRepository
 import cn.bin.busic.data.netease.NeteaseClient
+import cn.bin.busic.data.qqmusic.QqMusicLogin
+import cn.bin.busic.data.qqmusic.QqMusicLibrary
+import cn.bin.busic.data.searchOnlineSongs
 import cn.bin.busic.i18n.AppStrings
 import cn.bin.busic.i18n.isUnknownArtistName
 import cn.bin.busic.model.AlbumGroup
@@ -23,6 +26,8 @@ import cn.bin.busic.model.BusicBottomTab
 import cn.bin.busic.model.FolderGroup
 import cn.bin.busic.model.LibrarySubTab
 import cn.bin.busic.model.LyricSecondaryMode
+import cn.bin.busic.model.LyricBinding
+import cn.bin.busic.model.toLyricBinding
 import cn.bin.busic.model.LyricsDisplaySettings
 import cn.bin.busic.model.LyricsLoadState
 import cn.bin.busic.model.NeteaseAccount
@@ -100,6 +105,7 @@ sealed interface DetailPage {
     data object LocalFolders : DetailPage
     data object Settings : DetailPage
     data object Netease : DetailPage
+    data object QqMusic : DetailPage
     data object NeteaseDaily : DetailPage
     data class NeteasePlaylist(val playlistId: Long, val title: String) : DetailPage
     data class NeteaseAlbum(val albumId: Long, val title: String, val artist: String) : DetailPage
@@ -129,7 +135,7 @@ data class BusicUiState(
     val pickShuffleSeed: Int = 0,
     val detailBackStack: List<DetailPage> = emptyList(),
     val isSearchOpen: Boolean = false,
-    val isNeteaseSearchTab: Boolean = false,
+    val isOnlineSearchTab: Boolean = false,
     val searchQuery: String = "",
     val isNowPlayingOpen: Boolean = false,
     val isLyricsMode: Boolean = false,
@@ -147,7 +153,7 @@ data class BusicUiState(
     // Lyrics state
     val lyricsState: LyricsLoadState = LyricsLoadState.Idle,
     val lyricOffsetsMs: Map<String, Long> = emptyMap(),
-    val manualLyricBindings: Map<String, Long> = emptyMap(),
+    val manualLyricBindings: Map<String, LyricBinding> = emptyMap(),
     val lyricSearchResults: List<AudioTrack> = emptyList(),
     val isSearchingLyrics: Boolean = false,
     val lyricSearchError: String? = null,
@@ -170,9 +176,11 @@ data class BusicUiState(
     val neteaseError: String? = null,
     val neteaseDiscoveryError: String? = null,
     val isNeteaseLoginDialogOpen: Boolean = false,
-    val neteaseSearchResults: List<AudioTrack> = emptyList(),
-    val isSearchingNetease: Boolean = false,
-    val neteaseSearchError: String? = null
+    val onlineSearchResults: List<AudioTrack> = emptyList(),
+    val isSearchingOnline: Boolean = false,
+    val onlineSearchError: String? = null,
+    val qqMusicLikedIds: Set<String> = emptySet(),
+    val qqMusicTrackCache: Map<String, AudioTrack> = emptyMap()
 ) {
     val activeDetailPage: DetailPage?
         get() = detailBackStack.lastOrNull()
@@ -188,14 +196,15 @@ data class BusicUiState(
     }
 
     val trackById: Map<String, AudioTrack> by lazy(LazyThreadSafetyMode.NONE) {
-        buildMap(allTracks.size + playback.queue.size + neteaseTrackCache.size + neteaseDailySongs.size + neteaseSearchResults.size) {
+        buildMap(allTracks.size + playback.queue.size + neteaseTrackCache.size + neteaseDailySongs.size + onlineSearchResults.size) {
             playback.queue.forEach { put(it.id, it) }
             putAll(neteaseTrackCache)
+            putAll(qqMusicTrackCache)
             neteaseAlbumTracks.values.forEach { list -> list.forEach { put(it.id, it) } }
             neteasePlaylistTracks.values.forEach { list -> list.forEach { put(it.id, it) } }
             neteasePublicPicks.forEach { put(it.id, it) }
             neteaseDailySongs.forEach { put(it.id, it) }
-            neteaseSearchResults.forEach { put(it.id, it) }
+            onlineSearchResults.forEach { put(it.id, it) }
             neteaseLibraryTracks.forEach { put(it.id, it) }
             onlineTracks.forEach { put(it.id, it) }
             localTracks.forEach { put(it.id, it) }
@@ -211,6 +220,7 @@ data class BusicUiState(
     }
 
     fun isFavorite(trackId: String): Boolean {
+        if (trackId.startsWith("qq_")) return trackId in qqMusicLikedIds
         if (trackId in favoriteTrackIds) return true
         val songId = trackId.removePrefix("ncm_").toLongOrNull()
         return songId != null && songId in neteaseLikedSongIds
@@ -293,6 +303,8 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
     private val onlineFetcher = OnlineSourceFetcher()
     private val persistence = BusicPersistence(application)
     private val lyricsRepository = LyricsRepository(application)
+    internal val qqMusicLogin = QqMusicLogin(application, viewModelScope)
+    internal val qqMusicLibrary = QqMusicLibrary(application, viewModelScope, qqMusicLogin)
 
     private val _uiState = MutableStateFlow(
         BusicUiState(
@@ -304,7 +316,7 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
     val uiState: StateFlow<BusicUiState> = _uiState.asStateFlow()
 
     private var sleepTimerJob: Job? = null
-    private var neteaseSearchJob: Job? = null
+    private var onlineSearchJob: Job? = null
     private var lyricsLoadJob: Job? = null
     private var lyricSearchJob: Job? = null
     private var persistJob: Job? = null
@@ -329,6 +341,9 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         AppStrings.init(application)
+        viewModelScope.launch {
+            qqMusicLibrary.state.collect { library -> _uiState.update { it.copy(qqMusicLikedIds = library.liked) } }
+        }
         viewModelScope.launch {
             playerEngine.snapshot.collect { snap ->
                 val prevPlayback = _uiState.value.playback
@@ -387,6 +402,7 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
                     neteasePlaylistTracks = saved.neteasePlaylistTracks,
                     neteaseLibraryTracks = saved.neteaseLibraryTracks,
                     neteaseTrackCache = saved.neteaseCachedTracks.associateBy { t -> t.id },
+                    qqMusicTrackCache = saved.qqMusicCachedTracks.associateBy { t -> t.id },
                     lyricOffsetsMs = saved.lyricOffsetsMs,
                     manualLyricBindings = saved.manualLyricBindings,
                     hasCompletedOnboarding = saved.hasCompletedOnboarding,
@@ -647,33 +663,52 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun openSearch(preferNetease: Boolean = false) {
+    fun openSearch(preferOnline: Boolean = false) {
         _uiState.update {
             it.copy(
                 isSearchOpen = true,
-                isNeteaseSearchTab = preferNetease
+                isOnlineSearchTab = preferOnline
             )
         }
     }
 
-    fun setNeteaseSearchTab(enabled: Boolean) {
-        _uiState.update { it.copy(isNeteaseSearchTab = enabled) }
+    fun openQqMusic() {
+        if (qqMusicLogin.state.value.account == null) {
+            qqMusicLogin.open()
+        } else {
+            qqMusicLibrary.closePlaylist()
+            openDetail(DetailPage.QqMusic)
+        }
+    }
+
+    fun setOnlineSearchTab(enabled: Boolean) {
+        if (!enabled) onlineSearchJob?.cancel()
+        _uiState.update { it.copy(isOnlineSearchTab = enabled, isSearchingOnline = enabled && it.searchQuery.isNotBlank()) }
     }
 
     fun closeSearch() {
-        neteaseSearchJob?.cancel()
+        onlineSearchJob?.cancel()
         _uiState.update {
             it.copy(
                 isSearchOpen = false,
                 searchQuery = "",
-                isSearchingNetease = false,
-                neteaseSearchError = null
+                onlineSearchResults = emptyList(),
+                isSearchingOnline = false,
+                onlineSearchError = null
             )
         }
     }
 
     fun updateSearchQuery(query: String) {
-        _uiState.update { it.copy(searchQuery = query) }
+        if (_uiState.value.searchQuery.trim() == query.trim()) {
+            _uiState.update { it.copy(searchQuery = query) }
+            return
+        }
+        onlineSearchJob?.cancel()
+        _uiState.update {
+            it.copy(searchQuery = query, onlineSearchResults = emptyList(), onlineSearchError = null,
+                isSearchingOnline = it.isOnlineSearchTab && query.isNotBlank())
+        }
     }
 
     fun openNowPlaying() {
@@ -840,38 +875,24 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
         }
         lyricSearchJob = viewModelScope.launch {
             _uiState.update { it.copy(isSearchingLyrics = true, lyricSearchError = null) }
-            runCatching {
-                executeWithRetry(maxRetries = 1) { NeteaseClient.searchSongs(trimmed, limit = 15) }
-            }.onSuccess { songs ->
-                _uiState.update {
-                    it.copy(
-                        lyricSearchResults = songs,
-                        isSearchingLyrics = false,
-                        lyricSearchError = null
-                    )
-                }
-            }.onFailure { err ->
-                _uiState.update {
-                    it.copy(
-                        isSearchingLyrics = false,
-                        lyricSearchError = err.message ?: AppStrings.get(
-                            R.string.error_search_lyrics_failed,
-                            "Failed to search lyrics. Please try again."
-                        )
-                    )
-                }
+            val result = searchOnlineSongs(trimmed, limit = 15)
+            val songs = result.tracks.filter { it.toLyricBinding() != null }
+            val error = if (songs.isEmpty() && result.unavailable.isNotEmpty()) {
+                AppStrings.get(R.string.error_search_lyrics_failed, "Failed to search lyrics. Please try again.")
+            } else null
+            _uiState.update {
+                it.copy(lyricSearchResults = songs, isSearchingLyrics = false, lyricSearchError = error)
             }
         }
     }
 
-    fun bindManualLyrics(neteaseSongId: Long) {
+    fun bindManualLyrics(binding: LyricBinding) {
         val current = _uiState.value.playback.currentTrack ?: return
-        if (neteaseSongId <= 0L) return
         val prevBound = _uiState.value.manualLyricBindings[current.id]
         lyricsRepository.clearCacheForTrack(current.id, prevBound)
         _uiState.update { state ->
             state.copy(
-                manualLyricBindings = state.manualLyricBindings + (current.id to neteaseSongId),
+                manualLyricBindings = state.manualLyricBindings + (current.id to binding),
                 isLyricsMatchSheetOpen = false
             )
         }
@@ -894,7 +915,7 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun loadLyricsForTrack(track: AudioTrack, forceRefresh: Boolean) {
         val boundId = _uiState.value.manualLyricBindings[track.id]
-        val requestKey = "${track.id}#${boundId ?: 0L}"
+        val requestKey = "${track.id}#${boundId?.source?.name.orEmpty()}:${boundId?.songId ?: 0L}"
         val existing = _uiState.value.lyricsState
         if (!forceRefresh && lastLoadedLyricsKey == requestKey &&
             (existing is LyricsLoadState.Ready || existing is LyricsLoadState.Loading)
@@ -909,7 +930,7 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
             runCatching {
                 lyricsRepository.loadLyrics(
                     track = track,
-                    manualBoundSongId = boundId,
+                    binding = boundId,
                     forceRefresh = forceRefresh
                 )
             }.onSuccess { parsed ->
@@ -924,6 +945,7 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 _uiState.update { it.copy(lyricsState = nextState) }
             }.onFailure { err ->
+                if (err is CancellationException) throw err
                 if (_uiState.value.playback.currentTrack?.id != track.id) return@onFailure
                 lastLoadedLyricsKey = null
                 _uiState.update {
@@ -962,6 +984,11 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openAddToPlaylistDialog(track: AudioTrack?) {
+        if (track?.source == TrackSource.QQ_MUSIC) {
+            _uiState.update { it.copy(actionSheetTrack = null) }
+            qqMusicLibrary.prepareAdd(track)
+            return
+        }
         _uiState.update { it.copy(addToPlaylistTrack = track, actionSheetTrack = null) }
     }
 
@@ -1021,6 +1048,11 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
     // ===== Favorites & Recent History =====
     fun toggleFavorite(trackId: String) {
         val currentState = _uiState.value
+        if (trackId.startsWith("qq_")) {
+            val track = currentState.trackById[trackId] ?: qqMusicLibrary.state.value.tracks.firstOrNull { it.id == trackId }
+            if (track != null) qqMusicLibrary.toggleLiked(track)
+            return
+        }
         val ncmSongId = if (trackId.startsWith("ncm_")) {
             trackId.removePrefix("ncm_").toLongOrNull()
         } else {
@@ -1065,14 +1097,17 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 state.neteaseTrackCache
             }
-            state.copy(recentTrackIds = updated, neteaseTrackCache = updatedCache)
+            val qqCache = if (track.source == TrackSource.QQ_MUSIC) {
+                (state.qqMusicTrackCache + (track.id to track)).filterKeys { it in updated }
+            } else state.qqMusicTrackCache
+            state.copy(recentTrackIds = updated, neteaseTrackCache = updatedCache, qqMusicTrackCache = qqCache)
         }
         persistPlaybackState(immediate = true)
         persistNow()
     }
 
     fun clearRecentHistory() {
-        _uiState.update { it.copy(recentTrackIds = emptyList()) }
+        _uiState.update { it.copy(recentTrackIds = emptyList(), qqMusicTrackCache = emptyMap()) }
         persistNow()
     }
 
@@ -1757,42 +1792,27 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun searchNetease(query: String) {
-        neteaseSearchJob?.cancel()
+    fun searchOnline(query: String) {
+        onlineSearchJob?.cancel()
         val trimmed = query.trim()
         if (trimmed.isEmpty()) {
             _uiState.update {
                 it.copy(
-                    neteaseSearchResults = emptyList(),
-                    isSearchingNetease = false,
-                    neteaseSearchError = null
+                    onlineSearchResults = emptyList(),
+                    isSearchingOnline = false,
+                    onlineSearchError = null
                 )
             }
             return
         }
-        neteaseSearchJob = viewModelScope.launch {
-            _uiState.update { it.copy(isSearchingNetease = true, neteaseSearchError = null) }
-            runCatching { executeWithRetry(maxRetries = 2) { NeteaseClient.searchSongs(trimmed, limit = 30) } }
-                .onSuccess { songs ->
-                    _uiState.update {
-                        it.copy(
-                            neteaseSearchResults = songs,
-                            isSearchingNetease = false,
-                            neteaseSearchError = null
-                        )
-                    }
-                }
-                .onFailure { err ->
-                    _uiState.update {
-                        it.copy(
-                            isSearchingNetease = false,
-                            neteaseSearchError = err.message ?: AppStrings.get(
-                                R.string.error_netease_search_failed,
-                                "NetEase search failed"
-                            )
-                        )
-                    }
-                }
+        onlineSearchJob = viewModelScope.launch {
+            _uiState.update { it.copy(isSearchingOnline = true, onlineSearchError = null) }
+            val results = searchOnlineSongs(trimmed, limit = 30)
+            val error = results.unavailable.takeIf { it.isNotEmpty() }?.let { sources ->
+                val names = sources.joinToString(" / ") { it.onlineBadge.orEmpty() }
+                AppStrings.get(R.string.search_online_unavailable, names, fallback = "$names search is unavailable")
+            }
+            _uiState.update { it.copy(onlineSearchResults = results.tracks, isSearchingOnline = false, onlineSearchError = error) }
         }
     }
 
@@ -1907,6 +1927,7 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
                 neteasePublicPicks = s.neteasePublicPicks.take(30),
                 neteasePlaylistTracks = s.neteasePlaylistTracks,
                 neteaseCachedTracks = persistedNeteaseTracks,
+                qqMusicCachedTracks = s.qqMusicTrackCache.values.toList(),
                 neteaseLibraryTracks = s.neteaseLibraryTracks.take(250),
                 lyricOffsetsMs = s.lyricOffsetsMs,
                 manualLyricBindings = s.manualLyricBindings,
@@ -1926,7 +1947,7 @@ class BusicViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         sleepTimerJob?.cancel()
-        neteaseSearchJob?.cancel()
+        onlineSearchJob?.cancel()
         lyricsLoadJob?.cancel()
         lyricSearchJob?.cancel()
         persistJob?.cancel()

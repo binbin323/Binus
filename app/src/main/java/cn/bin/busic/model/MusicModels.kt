@@ -14,7 +14,15 @@ import kotlin.math.abs
 enum class TrackSource(val shortLabel: String, @StringRes val shortLabelRes: Int) {
     LOCAL("本地", R.string.common_local),
     ONLINE("在线", R.string.common_online),
-    NETEASE("网易云", R.string.common_netease)
+    NETEASE("网易云", R.string.common_netease),
+    QQ_MUSIC("QQ 音乐", R.string.qq_music_title);
+
+    val onlineBadge: String?
+        get() = when (this) {
+            NETEASE -> "NCM"
+            QQ_MUSIC -> "QQ"
+            else -> null
+        }
 }
 
 enum class NeteaseQuality(
@@ -143,6 +151,9 @@ data class AudioTrack(
     val neteaseSongId: Long? = null,
     val dateAddedSec: Long = 0L
 ) {
+    val qqMusicSongId: Long?
+        get() = if (source == TrackSource.QQ_MUSIC) sourceId?.toLongOrNull()?.takeIf { it > 0 } else null
+
     @Composable
     fun localizedFormatBadge(): String = when (formatBadge) {
         "音频", "Audio", "" -> stringResource(R.string.common_audio)

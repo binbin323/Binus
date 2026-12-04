@@ -99,6 +99,7 @@ import cn.bin.busic.ui.motion.PlayerArtworkMorphShape
 import cn.bin.busic.ui.motion.PlayerSurfaceMorphShape
 import cn.bin.busic.ui.motion.bouncyClickable
 import cn.bin.busic.ui.theme.NeteaseAccent
+import cn.bin.busic.ui.theme.QqMusicAccent
 import cn.bin.busic.ui.theme.QuickCloudAccent
 import kotlinx.coroutines.flow.StateFlow
 import top.yukonga.miuix.kmp.basic.Button
@@ -321,7 +322,8 @@ fun TrackListRow(
     isPlaying: Boolean,
     onClick: () -> Unit,
     onMoreClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showOnlineSource: Boolean = false
 ) {
     val titleColor = if (isCurrent) {
         MiuixTheme.colorScheme.primary
@@ -368,15 +370,17 @@ fun TrackListRow(
                     track.source == TrackSource.NETEASE && track.formatBadge == "VIP" ->
                         QuickCloudAccent.copy(alpha = 0.15f)
                     track.source == TrackSource.NETEASE -> NeteaseAccent.copy(alpha = 0.12f)
+                    track.source == TrackSource.QQ_MUSIC -> QqMusicAccent.copy(alpha = 0.12f)
                     else -> MiuixTheme.colorScheme.secondaryContainer
                 }
                 val badgeFg = when {
                     track.source == TrackSource.LOCAL -> MiuixTheme.colorScheme.primary
                     track.source == TrackSource.NETEASE && track.formatBadge == "VIP" -> QuickCloudAccent
                     track.source == TrackSource.NETEASE -> NeteaseAccent
+                    track.source == TrackSource.QQ_MUSIC -> QqMusicAccent
                     else -> MiuixTheme.colorScheme.onSecondaryContainer
                 }
-                Box(
+                if (!showOnlineSource) Box(
                     modifier = Modifier
                         .clip(FormatBadgeShape)
                         .background(badgeBg)
@@ -400,6 +404,14 @@ fun TrackListRow(
             }
         }
 
+        if (showOnlineSource) {
+            track.source.onlineBadge?.let { label ->
+                val color = if (track.source == TrackSource.QQ_MUSIC) QqMusicAccent else NeteaseAccent
+                Text(label, style = MiuixTheme.textStyles.footnote1, color = color,
+                    modifier = Modifier.clip(FormatBadgeShape).background(color.copy(alpha = 0.12f))
+                        .padding(horizontal = 6.dp, vertical = 2.dp))
+            }
+        }
         if (isCurrent) {
             MiniEqualizerBars(
                 isPlaying = isPlaying,
@@ -453,7 +465,8 @@ fun LazyListScope.groupedTrackItems(
     onTrackClick: (AudioTrack) -> Unit,
     onTrackMore: (AudioTrack) -> Unit,
     keyPrefix: String = "track",
-    trailingAction: (@Composable (AudioTrack) -> Unit)? = null
+    trailingAction: (@Composable (AudioTrack) -> Unit)? = null,
+    showOnlineSource: Boolean = false
 ) {
     val count = tracks.size
     itemsIndexed(
@@ -478,7 +491,8 @@ fun LazyListScope.groupedTrackItems(
                     isCurrent = isCurrent,
                     isPlaying = rowPlaying,
                     onClick = { onTrackClick(track) },
-                    onMoreClick = { onTrackMore(track) }
+                    onMoreClick = { onTrackMore(track) },
+                    showOnlineSource = showOnlineSource
                 )
             } else {
                 Row(
@@ -491,7 +505,8 @@ fun LazyListScope.groupedTrackItems(
                         isPlaying = rowPlaying,
                         onClick = { onTrackClick(track) },
                         onMoreClick = { onTrackMore(track) },
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f),
+                        showOnlineSource = showOnlineSource
                     )
                     trailingAction(track)
                 }

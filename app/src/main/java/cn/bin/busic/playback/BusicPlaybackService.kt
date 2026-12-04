@@ -25,6 +25,9 @@ import cn.bin.busic.MainActivity
 import cn.bin.busic.R
 import cn.bin.busic.data.BusicPersistence
 import cn.bin.busic.data.netease.NeteaseClient
+import cn.bin.busic.data.qqmusic.QqMusicCatalog
+import cn.bin.busic.data.qqmusic.QqMusicSessionStore
+import kotlinx.coroutines.runBlocking
 import cn.bin.busic.i18n.AppStrings
 import cn.bin.busic.model.PlaybackSettings
 import java.io.IOException
@@ -104,8 +107,17 @@ class BusicPlaybackService : MediaSessionService() {
             .setReadTimeoutMs(15_000)
 
         val upstreamFactory = DefaultDataSource.Factory(this, httpFactory)
+        val qqMusicSession = QqMusicSessionStore(applicationContext)
         val resolvingFactory = ResolvingDataSource.Factory(upstreamFactory) { dataSpec ->
-            if (dataSpec.uri.scheme == "netease") {
+            if (dataSpec.uri.scheme == "qqmusic") {
+                val url = try {
+                    val session = qqMusicSession.load()
+                    runBlocking { QqMusicCatalog.resolveSongUrl(dataSpec.uri, session) }
+                } catch (e: Exception) {
+                    throw IOException(getString(R.string.qq_music_playback_failed), e)
+                } ?: throw IOException(getString(R.string.qq_music_playback_failed))
+                dataSpec.buildUpon().setUri(Uri.parse(url)).build()
+            } else if (dataSpec.uri.scheme == "netease") {
                 val songId = dataSpec.uri.lastPathSegment?.toLongOrNull()
                     ?: throw IOException(getString(R.string.error_netease_invalid_song_id))
                 var lastErr: Throwable? = null

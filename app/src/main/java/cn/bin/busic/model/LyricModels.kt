@@ -12,7 +12,16 @@ enum class LyricSourceType(val label: String, @StringRes val labelRes: Int) {
     NETEASE_LRC("网易云", R.string.lyric_source_netease),
     LOCAL_SIDECAR("本地 LRC", R.string.common_local),
     LOCAL_EMBEDDED("音频内嵌", R.string.lyric_source_embedded),
-    NETEASE_MATCHED("在线匹配", R.string.lyric_source_matched)
+    NETEASE_MATCHED("在线匹配", R.string.lyric_source_matched),
+    QQ_MUSIC("QQ 音乐", R.string.qq_music_title)
+}
+
+data class LyricBinding(val source: TrackSource, val songId: Long)
+
+fun AudioTrack.toLyricBinding(): LyricBinding? = when (source) {
+    TrackSource.NETEASE -> neteaseSongId?.let { LyricBinding(source, it) }
+    TrackSource.QQ_MUSIC -> qqMusicSongId?.let { LyricBinding(source, it) }
+    else -> null
 }
 
 enum class LyricBackgroundStyle(val label: String, @StringRes val labelRes: Int) {
@@ -104,6 +113,7 @@ data class ParsedLyrics(
             LyricSourceType.NETEASE_YRC,
             LyricSourceType.NETEASE_LRC -> "网易云"
             LyricSourceType.NETEASE_MATCHED -> "在线匹配"
+            LyricSourceType.QQ_MUSIC -> "QQ 音乐"
             LyricSourceType.LOCAL_SIDECAR -> {
                 val fmt = formatLabel?.takeIf { it.isNotBlank() } ?: "LRC"
                 "本地 $fmt"
@@ -119,6 +129,7 @@ data class ParsedLyrics(
         LyricSourceType.NETEASE_YRC,
         LyricSourceType.NETEASE_LRC -> stringResource(R.string.lyric_source_netease)
         LyricSourceType.NETEASE_MATCHED -> stringResource(R.string.lyric_source_matched)
+        LyricSourceType.QQ_MUSIC -> stringResource(R.string.qq_music_title)
         LyricSourceType.LOCAL_SIDECAR -> {
             val fmt = formatLabel?.takeIf { it.isNotBlank() } ?: "LRC"
             stringResource(R.string.lyric_source_local_fmt, fmt)

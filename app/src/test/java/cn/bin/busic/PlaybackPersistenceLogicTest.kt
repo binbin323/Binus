@@ -21,6 +21,7 @@ class PlaybackPersistenceLogicTest {
             TrackSource.LOCAL -> "file:///sdcard/Music/song_$index.flac"
             TrackSource.ONLINE -> "https://example.com/song_$index.mp3"
             TrackSource.NETEASE -> "netease://song/${10000L + index}"
+            TrackSource.QQ_MUSIC -> "qqmusic://song/test$index"
         },
         durationMs = 240_000L,
         source = source,

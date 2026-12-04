@@ -5,6 +5,7 @@ import cn.bin.busic.R
 import cn.bin.busic.i18n.AppStrings
 import cn.bin.busic.model.AudioTrack
 import cn.bin.busic.model.LyricAlignment
+import cn.bin.busic.model.LyricBinding
 import cn.bin.busic.model.LyricBackgroundStyle
 import cn.bin.busic.model.LyricBottomControlStyle
 import cn.bin.busic.model.LyricFontSize
@@ -84,9 +85,10 @@ data class PersistedBusicData(
     val neteasePublicPicks: List<AudioTrack> = emptyList(),
     val neteasePlaylistTracks: Map<Long, List<AudioTrack>> = emptyMap(),
     val neteaseCachedTracks: List<AudioTrack> = emptyList(),
+    val qqMusicCachedTracks: List<AudioTrack> = emptyList(),
     val neteaseLibraryTracks: List<AudioTrack> = emptyList(),
     val lyricOffsetsMs: Map<String, Long> = emptyMap(),
-    val manualLyricBindings: Map<String, Long> = emptyMap(),
+    val manualLyricBindings: Map<String, LyricBinding> = emptyMap(),
     val hasCompletedOnboarding: Boolean = false
 )
 
@@ -324,8 +326,9 @@ class BusicPersistence internal constructor(filesDir: File) {
                     val keys = obj.keys()
                     while (keys.hasNext()) {
                         val k = keys.next()
-                        val v = obj.optLong(k, 0L)
-                        if (k.isNotEmpty() && v > 0L) put(k, v)
+                        val qq = obj.optJSONObject(k)?.takeIf { it.optString("source") == TrackSource.QQ_MUSIC.name }
+                        val id = qq?.optLong("songId") ?: obj.optLong(k, 0L)
+                        if (k.isNotEmpty() && id > 0L) put(k, LyricBinding(if (qq == null) TrackSource.NETEASE else TrackSource.QQ_MUSIC, id))
                     }
                 }
             }
@@ -362,6 +365,7 @@ class BusicPersistence internal constructor(filesDir: File) {
                 neteasePublicPicks = neteasePublicPicks,
                 neteasePlaylistTracks = neteasePlaylistTracks,
                 neteaseCachedTracks = neteaseCachedTracks,
+                qqMusicCachedTracks = parseAudioTracksArray(root.optJSONArray("qqMusicCachedTracks")),
                 neteaseLibraryTracks = neteaseLibraryTracks,
                 lyricOffsetsMs = lyricOffsetsMs,
                 manualLyricBindings = manualLyricBindings,
@@ -507,6 +511,7 @@ class BusicPersistence internal constructor(filesDir: File) {
                     }
                 )
                 put("neteaseCachedTracks", serializeNeteaseTracksArray(data.neteaseCachedTracks.take(150)))
+                put("qqMusicCachedTracks", serializeAudioTracksArray(data.qqMusicCachedTracks.take(50)))
                 put("neteaseLibraryTracks", serializeNeteaseTracksArray(data.neteaseLibraryTracks.take(250)))
                 put(
                     "lyricOffsetsMs",
@@ -521,9 +526,13 @@ class BusicPersistence internal constructor(filesDir: File) {
                     "manualLyricBindings",
                     JSONObject().apply {
                         data.manualLyricBindings.entries
-                            .filter { it.value > 0L }
+                            .filter { it.value.songId > 0L }
                             .take(200)
-                            .forEach { (k, v) -> put(k, v) }
+                            .forEach { (k, v) ->
+                                put(k, if (v.source == TrackSource.QQ_MUSIC) {
+                                    JSONObject().put("source", v.source.name).put("songId", v.songId)
+                                } else v.songId)
+                            }
                     }
                 )
                 put("hasCompletedOnboarding", data.hasCompletedOnboarding)

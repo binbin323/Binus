@@ -118,6 +118,19 @@ object LyricsParser {
         )
     }
 
+    internal fun parseQqMusic(trackId: String, songId: Long, lyric: cn.bin.busic.data.qqmusic.QqMusicLyric): ParsedLyrics {
+        val source = LyricSourceType.QQ_MUSIC
+        val qrc = WordLyricFormatParsers.parseQrc(trackId, lyric.text, source)
+        if (qrc.lines.isNotEmpty()) {
+            val merged = mergeSecondaryTimelines(qrc.lines, parseTimedLrcEntries(lyric.translation).first,
+                parseTimedLrcEntries(lyric.romaji).first, toleranceMs = 450L)
+            return qrc.copy(lines = merged, matchedSongId = songId,
+                hasTranslation = merged.any { !it.translation.isNullOrBlank() },
+                hasRomaji = merged.any { !it.romaji.isNullOrBlank() })
+        }
+        return parseLrcBundle(trackId, lyric.text, lyric.translation, lyric.romaji, source, songId, "LRC")
+    }
+
     private fun parseNeteaseWithSource(
         trackId: String,
         raw: NeteaseLyricRawResult,

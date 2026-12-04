@@ -96,6 +96,7 @@ internal object AudioTrackMediaItemCodec {
         }.getOrDefault(
             when {
                 uri.startsWith("netease://") -> TrackSource.NETEASE
+                uri.startsWith("qqmusic://") -> TrackSource.QQ_MUSIC
                 uri.startsWith("http://") || uri.startsWith("https://") -> TrackSource.ONLINE
                 else -> TrackSource.LOCAL
             }

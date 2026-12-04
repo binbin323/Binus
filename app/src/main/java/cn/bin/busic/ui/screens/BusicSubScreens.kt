@@ -47,6 +47,7 @@ import cn.bin.busic.i18n.BusicLocaleManager
 import cn.bin.busic.i18n.formatTrackCountLabel
 import cn.bin.busic.i18n.localizedAlbum
 import cn.bin.busic.i18n.localizedArtist
+import cn.bin.busic.data.qqmusic.QqMusicAccount
 import cn.bin.busic.model.AudioTrack
 import cn.bin.busic.model.NeteaseQuality
 import cn.bin.busic.model.OnlineSourceKind
@@ -101,9 +102,8 @@ import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 fun SearchScreen(
     state: BusicUiState,
     onQueryChange: (String) -> Unit,
-    onSelectNeteaseTab: (Boolean) -> Unit,
-    onSearchNetease: (String) -> Unit,
-    onOpenNeteaseLogin: () -> Unit,
+    onSelectOnlineTab: (Boolean) -> Unit,
+    onSearchOnline: (String) -> Unit,
     onClose: () -> Unit,
     onPlayTrack: (AudioTrack, List<AudioTrack>) -> Unit,
     onOpenAlbum: (String) -> Unit,
@@ -111,19 +111,19 @@ fun SearchScreen(
     onTrackMore: (AudioTrack) -> Unit
 ) {
     val q = state.searchQuery.trim()
-    val isNeteaseTab = state.isNeteaseSearchTab
+    val isOnlineTab = state.isOnlineSearchTab
     val searchTabs = listOf(
         stringResource(R.string.common_local),
-        stringResource(R.string.common_netease)
+        stringResource(R.string.search_online_title)
     )
 
-    LaunchedEffect(q, isNeteaseTab) {
-        if (isNeteaseTab) {
+    LaunchedEffect(q, isOnlineTab) {
+        if (isOnlineTab) {
             if (q.isEmpty()) {
-                onSearchNetease("")
+                onSearchOnline("")
             } else {
                 delay(380L)
-                onSearchNetease(q)
+                onSearchOnline(q)
             }
         }
     }
@@ -172,8 +172,8 @@ fun SearchScreen(
                 bottomContent = {
                     TabRowWithContour(
                         tabs = searchTabs,
-                        selectedTabIndex = if (isNeteaseTab) 1 else 0,
-                        onTabSelected = { idx -> onSelectNeteaseTab(idx == 1) },
+                        selectedTabIndex = if (isOnlineTab) 1 else 0,
+                        onTabSelected = { idx -> onSelectOnlineTab(idx == 1) },
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 6.dp)
@@ -198,14 +198,14 @@ fun SearchScreen(
                     value = state.searchQuery,
                     onValueChange = onQueryChange,
                     label = stringResource(
-                        if (isNeteaseTab) R.string.search_hint_netease else R.string.search_hint_local
+                        if (isOnlineTab) R.string.search_hint_online else R.string.search_hint_local
                     ),
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(
                         onSearch = {
-                            if (isNeteaseTab && q.isNotEmpty()) {
-                                onSearchNetease(q)
+                            if (isOnlineTab && q.isNotEmpty()) {
+                                onSearchOnline(q)
                             }
                         }
                     ),
@@ -241,7 +241,7 @@ fun SearchScreen(
                 )
             }
 
-            if (isNeteaseTab) {
+            if (isOnlineTab) {
                 if (!state.playback.errorMessage.isNullOrBlank()) {
                     item(key = "ncmSearchPlaybackError") {
                         Card(
@@ -263,18 +263,14 @@ fun SearchScreen(
                     q.isEmpty() -> {
                         item(key = "ncmSearchHint") {
                             ActionEmptyCard(
-                                title = stringResource(R.string.search_netease_title),
-                                description = stringResource(R.string.search_netease_desc),
-                                actionLabel = if (state.neteaseAccount == null) {
-                                    stringResource(R.string.search_netease_login)
-                                } else null,
-                                onActionClick = onOpenNeteaseLogin,
+                                title = stringResource(R.string.search_online_title),
+                                description = stringResource(R.string.search_online_desc),
                                 modifier = Modifier.padding(horizontal = 12.dp)
                             )
                         }
                     }
 
-                    state.isSearchingNetease && state.neteaseSearchResults.isEmpty() -> {
+                    state.isSearchingOnline && state.onlineSearchResults.isEmpty() -> {
                         item(key = "ncmSearching") {
                             BusicCircularLoadingCard(
                                 message = stringResource(R.string.search_searching, q),
@@ -283,19 +279,19 @@ fun SearchScreen(
                         }
                     }
 
-                    !state.isSearchingNetease && state.neteaseSearchError != null && state.neteaseSearchResults.isEmpty() -> {
+                    !state.isSearchingOnline && state.onlineSearchError != null && state.onlineSearchResults.isEmpty() -> {
                         item(key = "ncmSearchError") {
                             ActionEmptyCard(
                                 title = stringResource(R.string.search_failed),
-                                description = state.neteaseSearchError,
+                                description = state.onlineSearchError,
                                 actionLabel = stringResource(R.string.common_retry),
-                                onActionClick = { onSearchNetease(q) },
+                                onActionClick = { onSearchOnline(q) },
                                 modifier = Modifier.padding(horizontal = 12.dp)
                             )
                         }
                     }
 
-                    state.neteaseSearchResults.isEmpty() -> {
+                    state.onlineSearchResults.isEmpty() -> {
                         item(key = "ncmSearchEmpty") {
                             ActionEmptyCard(
                                 title = stringResource(R.string.search_no_tracks_title),
@@ -316,11 +312,11 @@ fun SearchScreen(
                             ) {
                                 SmallTitle(
                                     text = stringResource(
-                                        R.string.search_netease_results,
-                                        state.neteaseSearchResults.size
+                                        R.string.search_online_results,
+                                        state.onlineSearchResults.size
                                     )
                                 )
-                                if (state.isSearchingNetease) {
+                                if (state.isSearchingOnline) {
                                     CircularProgressIndicator(
                                         progress = null,
                                         size = 16.dp,
@@ -329,13 +325,20 @@ fun SearchScreen(
                                 }
                             }
                         }
+                        state.onlineSearchError?.let { message ->
+                            item(key = "onlineSearchPartialError") {
+                                Text(message, style = MiuixTheme.textStyles.footnote1,
+                                    color = MiuixTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 20.dp))
+                            }
+                        }
                         groupedTrackItems(
-                            tracks = state.neteaseSearchResults,
+                            tracks = state.onlineSearchResults,
                             currentTrackId = state.playback.currentTrack?.id,
                             isPlaying = state.playback.isPlaying,
-                            onTrackClick = { track -> onPlayTrack(track, state.neteaseSearchResults) },
+                            onTrackClick = { track -> onPlayTrack(track, state.onlineSearchResults) },
                             onTrackMore = onTrackMore,
-                            keyPrefix = "ncm_search"
+                            keyPrefix = "online_search",
+                            showOnlineSource = true
                         )
                     }
                 }
@@ -352,8 +355,8 @@ fun SearchScreen(
                     ActionEmptyCard(
                         title = stringResource(R.string.search_local_empty_title),
                         description = stringResource(R.string.search_local_empty_desc, q),
-                        actionLabel = stringResource(R.string.search_in_netease),
-                        onActionClick = { onSelectNeteaseTab(true) },
+                        actionLabel = stringResource(R.string.search_in_online),
+                        onActionClick = { onSelectOnlineTab(true) },
                         modifier = Modifier.padding(horizontal = 12.dp)
                     )
                 }
@@ -667,6 +670,7 @@ fun CollectionDetailScreen(
 @Composable
 fun SettingsScreen(
     state: BusicUiState,
+    qqMusicAccount: QqMusicAccount?,
     onBack: () -> Unit,
     onUpdatePauseOnNoisy: (Boolean) -> Unit,
     onUpdateHandleAudioFocus: (Boolean) -> Unit,
@@ -677,6 +681,7 @@ fun SettingsScreen(
     onOpenStemMixer: () -> Unit,
     onOpenLocalFolders: () -> Unit,
     onOpenNetease: () -> Unit,
+    onOpenQqMusic: () -> Unit,
     onOpenOnlineSources: () -> Unit
 ) {
     val context = LocalContext.current
@@ -862,6 +867,7 @@ fun SettingsScreen(
                         },
                         onClick = onOpenNetease
                     )
+                    QqMusicAccountPreference(account = qqMusicAccount, onClick = onOpenQqMusic)
                     ArrowPreference(
                         title = stringResource(R.string.settings_online_sources_title),
                         summary = if (state.onlineSources.isEmpty()) {
@@ -1350,7 +1356,8 @@ fun TrackActionBottomSheet(
                         }
                     )
                     ArrowPreference(
-                        title = stringResource(R.string.track_action_add_playlist),
+                        title = stringResource(if (track.source == cn.bin.busic.model.TrackSource.QQ_MUSIC)
+                            R.string.qq_music_add_to_playlist else R.string.track_action_add_playlist),
                         startAction = {
                             Icon(
                                 imageVector = BusicIcons.Playlist,
@@ -1363,7 +1370,7 @@ fun TrackActionBottomSheet(
                         },
                         onClick = { onAddToPlaylist(track) }
                     )
-                    ArrowPreference(
+                    if (track.source != cn.bin.busic.model.TrackSource.QQ_MUSIC) ArrowPreference(
                         title = stringResource(R.string.track_action_view_album),
                         summary = localizedAlbumName,
                         startAction = {

@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -83,6 +84,9 @@ import cn.bin.busic.BusicUiState
 import cn.bin.busic.BusicViewModel
 import cn.bin.busic.DetailPage
 import cn.bin.busic.R
+import cn.bin.busic.data.qqmusic.QqMusicAccount
+import cn.bin.busic.data.qqmusic.QqMusicLibraryState
+import cn.bin.busic.data.qqmusic.QqMusicUiState
 import cn.bin.busic.i18n.formatTrackCountLabel
 import cn.bin.busic.i18n.localizedArtist
 import cn.bin.busic.model.AudioTrack
@@ -148,13 +152,22 @@ private data class OverlayDestination(val route: Any?, val depth: Int)
 @Composable
 fun BusicAppRoot(viewModel: BusicViewModel) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val qqMusic by viewModel.qqMusicLogin.state.collectAsStateWithLifecycle()
+    val qqLibrary by viewModel.qqMusicLibrary.state.collectAsStateWithLifecycle()
+    var showQqCreatePlaylist by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(qqLibrary.error) {
+        if (qqLibrary.error == R.string.qq_music_library_write_failed &&
+            state.activeDetailPage != DetailPage.QqMusic && qqLibrary.addingTrack == null
+        ) Toast.makeText(context, R.string.qq_music_library_write_failed, Toast.LENGTH_SHORT).show()
+    }
 
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, viewModel) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.refreshAudioPermissionAndScan()
+                viewModel.qqMusicLogin.checkOnResume()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -236,6 +249,8 @@ fun BusicAppRoot(viewModel: BusicViewModel) {
             state.addToPlaylistTrack != null ||
             state.isAddOnlineSourceDialogOpen ||
             state.isNeteaseLoginDialogOpen ||
+            qqMusic.isOpen ||
+            qqLibrary.addingTrack != null || showQqCreatePlaylist ||
             state.isQueueSheetOpen ||
             state.isLyricsSettingsSheetOpen ||
             state.isLyricsMatchSheetOpen ||
@@ -329,6 +344,7 @@ fun BusicAppRoot(viewModel: BusicViewModel) {
                         ) {
                             MainTabsContainer(
                                 state = state,
+                                qqMusicAccount = qqMusic.account,
                                 viewModel = viewModel,
                                 isSplashVisible = showSplash,
                                 pauseBackgroundAnimations = playerSheetVisible || overlayRoute != null || showSplash,
@@ -375,9 +391,8 @@ fun BusicAppRoot(viewModel: BusicViewModel) {
                                             SearchScreen(
                                                 state = state,
                                                 onQueryChange = viewModel::updateSearchQuery,
-                                                onSelectNeteaseTab = viewModel::setNeteaseSearchTab,
-                                                onSearchNetease = viewModel::searchNetease,
-                                                onOpenNeteaseLogin = { viewModel.setNeteaseLoginDialogOpen(true) },
+                                                onSelectOnlineTab = viewModel::setOnlineSearchTab,
+                                                onSearchOnline = viewModel::searchOnline,
                                                 onClose = viewModel::closeSearch,
                                                 onPlayTrack = viewModel::playTrack,
                                                 onOpenAlbum = { albumId -> viewModel.openDetail(DetailPage.Album(albumId)) },
@@ -389,6 +404,7 @@ fun BusicAppRoot(viewModel: BusicViewModel) {
                                         DetailPage.Settings -> {
                                             SettingsScreen(
                                                 state = state,
+                                                qqMusicAccount = qqMusic.account,
                                                 onBack = viewModel::closeDetail,
                                                 onUpdatePauseOnNoisy = viewModel::updatePauseOnNoisy,
                                                 onUpdateHandleAudioFocus = viewModel::updateHandleAudioFocus,
@@ -399,7 +415,29 @@ fun BusicAppRoot(viewModel: BusicViewModel) {
                                                 onOpenStemMixer = { viewModel.setStemMixerSheetOpen(true) },
                                                 onOpenLocalFolders = { viewModel.openDetail(DetailPage.LocalFolders) },
                                                 onOpenNetease = { viewModel.openDetail(DetailPage.Netease) },
+                                                onOpenQqMusic = viewModel::openQqMusic,
                                                 onOpenOnlineSources = { viewModel.openDetail(DetailPage.OnlineSources) }
+                                            )
+                                        }
+
+                                        DetailPage.QqMusic -> {
+                                            val library = viewModel.qqMusicLibrary
+                                            QqMusicLibraryScreen(
+                                                state = qqLibrary,
+                                                account = qqMusic.account,
+                                                currentTrackId = state.playback.currentTrack?.id,
+                                                isPlaying = state.playback.isPlaying,
+                                                onBack = viewModel::closeDetail,
+                                                onClosePlaylist = library::closePlaylist,
+                                                onAccount = viewModel.qqMusicLogin::open,
+                                                onSearch = { viewModel.openSearch(preferOnline = true) },
+                                                onRefresh = library::refresh,
+                                                onCreate = { showQqCreatePlaylist = true },
+                                                onOpenLiked = library::showLiked,
+                                                onOpenPlaylist = library::showPlaylist,
+                                                onPlay = viewModel::playTrack,
+                                                onMore = viewModel::openTrackActionSheet,
+                                                onRemove = library::removeFromPlaylist
                                             )
                                         }
 
@@ -412,7 +450,7 @@ fun BusicAppRoot(viewModel: BusicViewModel) {
                                                 onSyncLibrary = viewModel::syncNeteaseLibrary,
                                                 onOpenDaily = viewModel::openNeteaseDaily,
                                                 onOpenPlaylist = viewModel::openNeteasePlaylist,
-                                                onOpenCloudSearch = { viewModel.openSearch(preferNetease = true) }
+                                                onOpenCloudSearch = { viewModel.openSearch(preferOnline = true) }
                                             )
                                         }
 
@@ -584,6 +622,10 @@ fun BusicAppRoot(viewModel: BusicViewModel) {
             // Deferred Glass Modals & Bottom Sheets hoisted at Root Scaffold level
             BusicRootModals(
                 state = state,
+                qqMusic = qqMusic,
+                qqLibrary = qqLibrary,
+                showQqCreatePlaylist = showQqCreatePlaylist,
+                onDismissQqCreatePlaylist = { showQqCreatePlaylist = false },
                 viewModel = viewModel,
                 modalBackdrop = modalBackdrop
             )
@@ -660,6 +702,10 @@ private fun OnboardingOverlayHost(
 @Composable
 private fun BusicRootModals(
     state: BusicUiState,
+    qqMusic: QqMusicUiState,
+    qqLibrary: QqMusicLibraryState,
+    showQqCreatePlaylist: Boolean,
+    onDismissQqCreatePlaylist: () -> Unit,
     viewModel: BusicViewModel,
     modalBackdrop: LayerBackdrop
 ) {
@@ -805,11 +851,36 @@ private fun BusicRootModals(
             onCookieLogin = viewModel::loginNeteaseWithCookie
         )
     }
+
+    var mountedQqMusic by remember { mutableStateOf(false) }
+    if (qqMusic.isOpen) mountedQqMusic = true
+    if (mountedQqMusic) {
+        QqMusicAccountDialog(
+            state = qqMusic,
+            backdrop = modalBackdrop,
+            onDismiss = viewModel.qqMusicLogin::dismiss,
+            onSelectMethod = viewModel.qqMusicLogin::selectMethod,
+            onSaveAndOpenApp = viewModel.qqMusicLogin::saveAndOpenApp,
+            onSignOut = viewModel.qqMusicLogin::signOut
+        )
+    }
+    var mountedQqPicker by remember { mutableStateOf(false) }
+    if (qqLibrary.addingTrack != null) mountedQqPicker = true
+    if (mountedQqPicker) QqMusicPlaylistPicker(qqLibrary, modalBackdrop,
+        viewModel.qqMusicLibrary::addToPlaylist, viewModel.qqMusicLibrary::dismissAdd)
+
+    var mountedQqCreate by remember { mutableStateOf(false) }
+    if (showQqCreatePlaylist) mountedQqCreate = true
+    if (mountedQqCreate) CreatePlaylistDialog(showQqCreatePlaylist, modalBackdrop, onDismissQqCreatePlaylist) { name ->
+        viewModel.qqMusicLibrary.create(name.trim())
+        onDismissQqCreatePlaylist()
+    }
 }
 
 @Composable
 private fun MainTabsContainer(
     state: BusicUiState,
+    qqMusicAccount: QqMusicAccount?,
     viewModel: BusicViewModel,
     isSplashVisible: Boolean,
     pauseBackgroundAnimations: Boolean,
@@ -1000,6 +1071,7 @@ private fun MainTabsContainer(
                 ) {
                     MineTabContent(
                         account = state.neteaseAccount,
+                        qqMusicAccount = qqMusicAccount,
                         neteasePlaylists = state.neteasePlaylists,
                         favoriteCount = state.favoriteTracks.size,
                         localPlaylists = state.playlists,
@@ -1283,6 +1355,7 @@ private fun HomeTabContent(
 @Composable
 private fun MineTabContent(
     account: NeteaseAccount?,
+    qqMusicAccount: QqMusicAccount?,
     neteasePlaylists: List<NeteasePlaylistMeta>,
     favoriteCount: Int,
     localPlaylists: List<UserPlaylist>,
@@ -1305,7 +1378,6 @@ private fun MineTabContent(
         contentPadding = contentPadding,
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. NetEase User Profile Card (Avatar + Nickname)
         item(key = "mineProfileCard") {
             Card(
                 modifier = Modifier
@@ -1344,6 +1416,11 @@ private fun MineTabContent(
                         onClick = { viewModel.setNeteaseLoginDialogOpen(true) }
                     )
                 }
+                QqMusicAccountPreference(
+                    account = qqMusicAccount,
+                    showAvatar = true,
+                    onClick = viewModel::openQqMusic
+                )
             }
         }
 
