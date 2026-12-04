@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -40,6 +41,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -96,6 +98,7 @@ import cn.bin.busic.ui.components.BusicCircularLoadingCard
 import cn.bin.busic.ui.components.BusicSplashOverlay
 import cn.bin.busic.ui.components.BusicSplitBottomDock
 import cn.bin.busic.ui.components.MediaShelfTile
+import cn.bin.busic.ui.components.MiniPlayerDockVerticalPadding
 import cn.bin.busic.ui.components.QuickEntryTile
 import cn.bin.busic.ui.components.SourceIconBadge
 import cn.bin.busic.ui.components.TrackArtwork
@@ -136,6 +139,10 @@ private enum class PlayerSurfaceState {
     MINI_DOCK,
     FULL_SCREEN
 }
+
+private data object SearchOverlay
+
+private data class OverlayDestination(val route: Any?, val depth: Int)
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
@@ -198,30 +205,26 @@ fun BusicAppRoot(viewModel: BusicViewModel) {
             { playerExpandProgressState.value }
         }
 
-        val routeKey: Any = when {
-            state.isSearchOpen -> "search"
-            state.activeDetailPage != null -> state.activeDetailPage!!
-            else -> "main"
+        val overlayRoute = if (state.isSearchOpen) SearchOverlay else state.activeDetailPage
+        val overlayDestination = OverlayDestination(
+            route = overlayRoute,
+            depth = state.detailBackStack.size + if (state.isSearchOpen) 1 else 0
+        )
+        BackHandler(enabled = overlayRoute != null && !playerSheetVisible && !state.isOnboardingVisible) {
+            if (state.isSearchOpen) viewModel.closeSearch() else viewModel.closeDetail()
         }
-        val overlayRoute: Any? = if (routeKey == "main") null else routeKey
         val mainParallaxState = animateFloatAsState(
             targetValue = if (overlayRoute != null) 1f else 0f,
             animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 560f),
             label = "mainParallax"
         )
-        val dockHideProgressState = animateFloatAsState(
-            targetValue = if (overlayRoute != null) 1f else 0f,
-            animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 560f),
-            label = "dockHideProgress"
-        )
-
         val playerSurfaceState = if (playerSheetVisible) {
             PlayerSurfaceState.FULL_SCREEN
         } else {
             PlayerSurfaceState.MINI_DOCK
         }
 
-        val tabBackdrop = rememberLayerBackdrop(
+        val dockBackdrop = rememberLayerBackdrop(
             backgroundColor = MiuixTheme.colorScheme.surface
         )
         val modalBackdrop = rememberLayerBackdrop(
@@ -304,6 +307,7 @@ fun BusicAppRoot(viewModel: BusicViewModel) {
                                     drawRect(Color.Black.copy(alpha = alpha))
                                 }
                             }
+                            .then(if (glassReady) Modifier.layerBackdrop(dockBackdrop) else Modifier)
                     ) {
                         // Base Layer: Persistent MainTabsContainer (never disposed on sub-page push/pop -> 0ms Back!)
                         Box(
@@ -326,8 +330,6 @@ fun BusicAppRoot(viewModel: BusicViewModel) {
                             MainTabsContainer(
                                 state = state,
                                 viewModel = viewModel,
-                                backdrop = tabBackdrop,
-                                enableBackdrop = glassReady,
                                 isSplashVisible = showSplash,
                                 pauseBackgroundAnimations = playerSheetVisible || overlayRoute != null || showSplash,
                                 onRequestPermission = requestAudioPermission
@@ -336,49 +338,32 @@ fun BusicAppRoot(viewModel: BusicViewModel) {
 
                         // Overlay Layer: Hardware-only horizontal slide for Sub-Screens & Search (zero alpha offscreen layer)
                         AnimatedContent(
-                            targetState = overlayRoute,
+                            targetState = overlayDestination,
+                            contentKey = { it.route },
                             label = "rootOverlayNavigation",
                             transitionSpec = {
-                                when {
-                                    initialState == null && targetState != null -> {
-                                        slideInHorizontally(BusicMotion.pageOffsetSpring()) { it } togetherWith
-                                            ExitTransition.None
-                                    }
-
-                                    initialState != null && targetState == null -> {
-                                        EnterTransition.None togetherWith
-                                            slideOutHorizontally(BusicMotion.pageOffsetSpring()) { it }
-                                    }
-
-                                    else -> {
-                                        val isPoppingBack =
-                                            (initialState is DetailPage &&
-                                                initialState != DetailPage.Settings &&
-                                                targetState == DetailPage.Settings) ||
-                                                ((initialState is DetailPage.NeteasePlaylist ||
-                                                    initialState is DetailPage.NeteaseAlbum ||
-                                                    initialState == DetailPage.NeteaseDaily) &&
-                                                    targetState == DetailPage.Netease) ||
-                                                (initialState == DetailPage.LocalFolders &&
-                                                    targetState == DetailPage.LocalMusic)
-                                        if (!isPoppingBack) {
-                                            slideInHorizontally(BusicMotion.pageOffsetSpring()) { it } togetherWith
-                                                slideOutHorizontally(BusicMotion.pageOffsetSpring()) { -it / 4 }
-                                        } else {
-                                            slideInHorizontally(BusicMotion.pageOffsetSpring()) { -it / 4 } togetherWith
-                                                slideOutHorizontally(BusicMotion.pageOffsetSpring()) { it }
-                                        }
-                                    }
+                                val returning = targetState.depth < initialState.depth
+                                val motion = BusicMotion.pageOffsetSpring()
+                                val enter = if (targetState.route == null) EnterTransition.None else {
+                                    slideInHorizontally(motion) { width -> if (returning) -width / 4 else width }
                                 }
+                                val exit = if (initialState.route == null) ExitTransition.None else {
+                                    slideOutHorizontally(motion) { width -> if (returning) width else -width / 4 }
+                                }
+                                (enter togetherWith exit).apply {
+                                    targetContentZIndex = targetState.depth.toFloat()
+                                } using null
                             },
                             modifier = Modifier.fillMaxSize()
-                        ) { targetRoute ->
+                        ) { destination ->
+                            val targetRoute = destination.route
                             if (targetRoute != null) {
                                 val blockerSource = remember { MutableInteractionSource() }
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .background(MiuixTheme.colorScheme.surface)
+                                        .imePadding()
                                         .clickable(
                                             interactionSource = blockerSource,
                                             indication = null,
@@ -386,7 +371,7 @@ fun BusicAppRoot(viewModel: BusicViewModel) {
                                         )
                                 ) {
                                     when (targetRoute) {
-                                        "search" -> {
+                                        SearchOverlay -> {
                                             SearchScreen(
                                                 state = state,
                                                 onQueryChange = viewModel::updateSearchQuery,
@@ -524,7 +509,7 @@ fun BusicAppRoot(viewModel: BusicViewModel) {
                                         isPlaying = state.playback.isPlaying,
                                         playbackProgress = viewModel.playbackProgress,
                                         expandProgressProvider = expandProgressProvider,
-                                        backdrop = tabBackdrop,
+                                        backdrop = dockBackdrop,
                                         sharedTransitionScope = this@SharedTransitionLayout,
                                         animatedVisibilityScope = this@AnimatedContent,
                                         onTogglePlayOrStart = {
@@ -539,20 +524,13 @@ fun BusicAppRoot(viewModel: BusicViewModel) {
                                             }
                                         },
                                         onOpenNowPlaying = viewModel::openNowPlaying,
-                                        isDockHidden = overlayRoute != null,
+                                        isMiniPlayerExpanded = overlayRoute != null,
                                         isGlassDeferred = !glassReady,
                                         modifier = Modifier
                                             .align(Alignment.BottomCenter)
-                                            .graphicsLayer {
-                                                translationY = 128.dp.toPx() * dockHideProgressState.value
-                                            }
-                                            .drawWithContent {
-                                                if (dockHideProgressState.value < 0.999f) {
-                                                    drawContent()
-                                                }
-                                            }
                                             .navigationBarsPadding()
-                                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                                            .imePadding()
+                                            .padding(horizontal = 12.dp, vertical = MiniPlayerDockVerticalPadding)
                                     )
                                 }
                             }
@@ -833,8 +811,6 @@ private fun BusicRootModals(
 private fun MainTabsContainer(
     state: BusicUiState,
     viewModel: BusicViewModel,
-    backdrop: LayerBackdrop,
-    enableBackdrop: Boolean,
     isSplashVisible: Boolean,
     pauseBackgroundAnimations: Boolean,
     onRequestPermission: () -> Unit
@@ -951,14 +927,7 @@ private fun MainTabsContainer(
             }
         }
     ) { innerPadding ->
-        // Single stable LayerBackdrop on outer container (deferred until splash completes to avoid cold RenderTarget stall)
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .then(
-                    if (enableBackdrop) Modifier.layerBackdrop(backdrop) else Modifier
-                )
-        ) {
+        Box(modifier = Modifier.fillMaxSize()) {
             val contentPadding = rememberExtraPaddingValues(
                 base = innerPadding,
                 extraTop = 8.dp,

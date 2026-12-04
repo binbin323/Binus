@@ -8,11 +8,13 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -39,12 +41,14 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,6 +69,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
@@ -118,6 +123,9 @@ import top.yukonga.miuix.kmp.utils.PressFeedbackType
 private val RowArtworkShape = RoundedCornerShape(11.dp)
 private val ShelfArtworkShape = RoundedCornerShape(15.dp)
 private val FormatBadgeShape = RoundedCornerShape(5.dp)
+private val MiniPlayerDockHeight = 56.dp
+internal val MiniPlayerDockVerticalPadding = 4.dp
+internal val MiniPlayerDockContentPadding = MiniPlayerDockHeight + MiniPlayerDockVerticalPadding * 2 + 8.dp
 
 private class ExtraPaddingValues(
     private val base: PaddingValues,
@@ -1026,13 +1034,22 @@ fun BusicSplitBottomDock(
     onTogglePlayOrStart: () -> Unit,
     onOpenNowPlaying: () -> Unit,
     modifier: Modifier = Modifier,
-    isDockHidden: Boolean = false,
+    isMiniPlayerExpanded: Boolean = false,
     isGlassDeferred: Boolean = false
 ) {
-    val pillHeight = 56.dp
+    val pillHeight = MiniPlayerDockHeight
     val pillGlassShape = remember { GlassShape(28.dp) }
     val tabWidth = 60.dp
     val tabGap = 2.dp
+    val navContentPadding = 5.dp
+    val navPillWidth = tabWidth * BusicBottomTab.entries.size +
+        tabGap * (BusicBottomTab.entries.size - 1) + navContentPadding * 2
+    val navWidthProgress = animateFloatAsState(
+        targetValue = if (isMiniPlayerExpanded) 0f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 560f),
+        label = "dockNavigationWidth"
+    )
+    val isNavVisible by remember(navWidthProgress) { derivedStateOf { navWidthProgress.value > 0f } }
     val baseNavMaterial = GlassNavigationBarDefaults.material()
     val navGlassMaterial = remember(baseNavMaterial) {
         baseNavMaterial.copy(blurRadius = 8.dp)
@@ -1045,7 +1062,7 @@ fun BusicSplitBottomDock(
     val primaryColor = MiuixTheme.colorScheme.primary
     val inactiveTabColor = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.62f)
     val trackRingBg = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.12f)
-    val backdropEnabled = !sharedTransitionScope.isTransitionActive && !isDockHidden && !isGlassDeferred
+    val backdropEnabled = !sharedTransitionScope.isTransitionActive && !isGlassDeferred
 
     // Deferred layout-phase indicator offset (zero recomposition during tab switch)
     val indicatorOffsetXState = animateDpAsState(
@@ -1074,11 +1091,10 @@ fun BusicSplitBottomDock(
 
     Row(
         modifier = modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        // Left: Compact Miuix 0.9.5 OS4 Refractive Glass Navigation Capsule
-        with(animatedVisibilityScope) {
+        // The navigation width and gap come from one animation. The weighted player takes the remaining width.
+        if (!isMiniPlayerExpanded || isNavVisible) with(animatedVisibilityScope) {
             Box(
                 modifier = Modifier
                     .animateEnterExit(
@@ -1087,7 +1103,17 @@ fun BusicSplitBottomDock(
                         exit = slideOutVertically(BusicMotion.sheetOffsetSpring()) { it } +
                             fadeOut(tween(90))
                     )
+                    .layout { measurable, constraints ->
+                        val progress = navWidthProgress.value.coerceIn(0f, 1f)
+                        val width = (navPillWidth * progress).roundToPx().coerceAtMost(constraints.maxWidth)
+                        val gap = (8.dp * progress).roundToPx().coerceAtMost(constraints.maxWidth - width)
+                        val pill = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
+                        layout(width + gap, pill.height) {
+                            pill.placeRelative(0, 0)
+                        }
+                    }
                     .height(pillHeight)
+                    .graphicsLayer { alpha = navWidthProgress.value.coerceIn(0f, 1f) }
                     .then(
                         if (!isGlassDeferred) {
                             Modifier.glassShadow(
@@ -1127,8 +1153,10 @@ fun BusicSplitBottomDock(
             ) {
                 Box(
                     modifier = Modifier
+                        .wrapContentWidth(Alignment.Start, unbounded = true)
+                        .width(navPillWidth)
                         .height(pillHeight)
-                        .padding(horizontal = 5.dp),
+                        .padding(horizontal = navContentPadding),
                     contentAlignment = Alignment.CenterStart
                 ) {
                     // Elastic Sliding Active Pill (layout-phase offset only)
@@ -1149,7 +1177,7 @@ fun BusicSplitBottomDock(
                             DockNavTabItem(
                                 tab = tab,
                                 selected = tab == selectedTab,
-                                enabled = !isDockHidden,
+                                enabled = !isMiniPlayerExpanded,
                                 activeColor = primaryColor,
                                 inactiveColor = inactiveTabColor,
                                 tabWidth = tabWidth,
@@ -1168,7 +1196,7 @@ fun BusicSplitBottomDock(
                     .weight(1f)
                     .height(pillHeight)
                     .bouncyClickable(
-                        enabled = !isTransitionActive && !isDockHidden,
+                        enabled = !isTransitionActive,
                         pressedScale = 0.95f
                     ) {
                         if (currentTrack != null) onOpenNowPlaying() else onTogglePlayOrStart()

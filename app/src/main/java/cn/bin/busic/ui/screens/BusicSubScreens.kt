@@ -1,6 +1,5 @@
 package cn.bin.busic.ui.screens
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -61,6 +60,7 @@ import cn.bin.busic.ui.components.SourceIconBadge
 import cn.bin.busic.ui.components.TrackArtwork
 import cn.bin.busic.ui.components.TrackListRow
 import cn.bin.busic.ui.components.groupedTrackItems
+import cn.bin.busic.ui.components.MiniPlayerDockContentPadding
 import cn.bin.busic.ui.components.rememberExtraPaddingValues
 import cn.bin.busic.ui.icons.BusicIcons
 import cn.bin.busic.ui.theme.NeteaseAccent
@@ -110,7 +110,6 @@ fun SearchScreen(
     onOpenFolder: (String) -> Unit,
     onTrackMore: (AudioTrack) -> Unit
 ) {
-    BackHandler(onBack = onClose)
     val q = state.searchQuery.trim()
     val isNeteaseTab = state.isNeteaseSearchTab
     val searchTabs = listOf(
@@ -191,7 +190,7 @@ fun SearchScreen(
             contentPadding = rememberExtraPaddingValues(
                 base = innerPadding,
                 extraTop = 8.dp,
-                extraBottom = 32.dp
+                extraBottom = MiniPlayerDockContentPadding
             )
         ) {
             item(key = "searchInput") {
@@ -459,7 +458,6 @@ fun CollectionDetailScreen(
     onRescanLocal: () -> Unit = {},
     onOpenLocalFolders: () -> Unit = {}
 ) {
-    BackHandler(onBack = onBack)
     val scrollBehavior = MiuixScrollBehavior()
 
     val title: String
@@ -681,7 +679,6 @@ fun SettingsScreen(
     onOpenNetease: () -> Unit,
     onOpenOnlineSources: () -> Unit
 ) {
-    BackHandler(onBack = onBack)
     val context = LocalContext.current
     val scrollBehavior = MiuixScrollBehavior()
     val screenBackdrop = rememberLayerBackdrop(
@@ -730,7 +727,7 @@ fun SettingsScreen(
             contentPadding = rememberExtraPaddingValues(
                 base = innerPadding,
                 extraTop = 8.dp,
-                extraBottom = 36.dp
+                extraBottom = MiniPlayerDockContentPadding
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -936,7 +933,6 @@ fun LocalFoldersScreen(
     onRescan: () -> Unit,
     onOpenFolder: (String) -> Unit
 ) {
-    BackHandler(onBack = onBack)
     val scrollBehavior = MiuixScrollBehavior()
     Scaffold(
         topBar = {
@@ -1062,7 +1058,6 @@ fun OnlineSourcesScreen(
     onPlayTrack: (AudioTrack, List<AudioTrack>) -> Unit,
     onTrackMore: (AudioTrack) -> Unit
 ) {
-    BackHandler(onBack = onBack)
     val scrollBehavior = MiuixScrollBehavior()
     Scaffold(
         topBar = {

@@ -7,7 +7,6 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
-import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.lifecycle.Lifecycle
@@ -67,6 +66,7 @@ import cn.bin.busic.ui.components.BusicCircularLoadingCard
 import cn.bin.busic.ui.components.SourceIconBadge
 import cn.bin.busic.ui.components.TrackArtwork
 import cn.bin.busic.ui.components.groupedTrackItems
+import cn.bin.busic.ui.components.MiniPlayerDockContentPadding
 import cn.bin.busic.ui.components.rememberExtraPaddingValues
 import cn.bin.busic.ui.icons.BusicIcons
 import cn.bin.busic.ui.theme.NeteaseAccent
@@ -590,7 +590,6 @@ fun NeteaseScreen(
     onOpenPlaylist: (NeteasePlaylistMeta) -> Unit,
     onOpenCloudSearch: () -> Unit
 ) {
-    BackHandler(onBack = onBack)
     val scrollBehavior = MiuixScrollBehavior()
     val account = state.neteaseAccount
 
@@ -651,7 +650,7 @@ fun NeteaseScreen(
             contentPadding = rememberExtraPaddingValues(
                 base = innerPadding,
                 extraTop = 8.dp,
-                extraBottom = 36.dp
+                extraBottom = MiniPlayerDockContentPadding
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -924,7 +923,6 @@ fun NeteaseTracksScreen(
     onTrackMore: (AudioTrack) -> Unit,
     onOpenLogin: () -> Unit
 ) {
-    BackHandler(onBack = onBack)
     val scrollBehavior = MiuixScrollBehavior()
 
     val title: String
